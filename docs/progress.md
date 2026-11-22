@@ -28,8 +28,25 @@
   - Tests: 66 total (format, services, HTTP auth, isolation, context, bootstrap) with
     a `MutableClock` replacing the Clock bean, reset before every test.
 
+- Step 4: idempotent, tenant-scoped event ingestion (`POST /v1/events`).
+  - V2 migration: `shipments` (unique per tenant+ref, projection columns), `events`
+    (composite FK (tenant_id, shipment_id, shipment_ref) -> shipments; natural key
+    `UNIQUE NULLS NOT DISTINCT (tenant_id, shipment_id, event_type, occurred_at, location,
+    payload_sha256)`; append-only triggers on UPDATE/DELETE), `idempotency_keys`
+    (PK tenant_id+key, request hash, stored response). No DB defaults.
+  - `CanonicalJson`: own Jackson 3 parser + hand-written canonical writer; independent of the
+    HTTP JsonMapper. Sorted keys (UTF-16), arrays/nulls preserved, BigDecimal numbers written by
+    numeric value (1 == 1.0 == 1e0 -> `1`), minimal string escaping, duplicate keys rejected.
+    The stored payload is the canonical text; payload_sha256 is its SHA-256.
+  - One transaction: claim key (INSERT ON CONFLICT DO NOTHING; a concurrent claimer waits,
+    then replays or gets 409) -> shipments in sorted ref order (INSERT ON CONFLICT DO NOTHING
+    + SELECT FOR UPDATE) -> events (ON CONFLICT ON CONSTRAINT uq_events_natural DO NOTHING)
+    -> recompute projection of shipments with new events -> store response.
+  - Tests: 108 total; ingestion over HTTP, 5 concurrency scenarios (stable over repeated runs),
+    append-only + composite FK, mid-batch rollback (test-only trigger), canonical golden hash.
+
 ## Next
-- Step 4: awaiting approval.
+- Step 5: awaiting approval.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.
@@ -49,8 +66,21 @@
   JdbcClient stays the fallback if Hibernate json mapping ever proves unreliable.
 - jsonb values: use typed records (BigDecimal) for exact numbers; untyped Map reads
   decimals back as Double.
-- Open: persisted JSON currently shares the HTTP JsonMapper config. Before canonical
-  payloads/hashing (V2 events), decide whether persistence needs its own pinned mapper.
+- Resolved: event payloads/hashes never go through the HTTP JsonMapper or Hibernate's JSON
+  mapper. The controller takes raw bytes; `CanonicalJson` parses and writes the canonical
+  text itself; repositories insert it with `cast(:payload as jsonb)`. Changing spring.jackson.*
+  cannot change a hash. (Hibernate JSON mapping stays for other jsonb attributes.)
+- Event write path uses explicit SQL (JdbcClient in the JPA transaction): ON CONFLICT and
+  FOR UPDATE semantics must be exact. Timestamps bound as OffsetDateTime UTC (`SqlTime`).
+- Lock order for ingestion: idempotency key, then shipments sorted by ref. Keep this order
+  in any future writer to avoid deadlocks.
+- event_type is format-validated only (`[A-Z][A-Z0-9_]{0,49}`); the state-machine step
+  defines the allowed types and their rank/ordinal for the fold order.
+- occurredAt: ISO-8601 with offset, max microsecond precision (timestamptz), 1970..9999.
+  Different spellings of the same instant are semantic duplicates, but make a different
+  request hash (idempotency compares the canonical request body).
+- Absent/null payload == `{}`; absent/null location == NULL. Unknown request fields -> 400.
+- Idempotency records have no expiry yet; events TRUNCATE is not blocked (owner-only op).
 - Test-only schema lives in `db/testmigration` as repeatable (R__) scripts, loaded only by
   the `it` profile, so it never takes a production version number.
 - Tenant isolation convention (applies to shipments/events next): services take

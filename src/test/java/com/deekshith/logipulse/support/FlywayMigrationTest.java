@@ -31,20 +31,46 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 		MigrationInfo[] applied = flyway.info().applied();
 		assertThat(applied).isNotEmpty().allSatisfy(m -> assertThat(m.getState()).isEqualTo(MigrationState.SUCCESS));
 		assertThat(flyway.info().pending()).isEmpty();
-		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
+		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
 	}
 
 	@Test
-	void historyTableRecordsV1() {
+	void historyTableRecordsVersionedMigrationsInOrder() {
 		List<Map<String, Object>> rows = jdbc
 			.sql("select version, description, success from flyway_schema_history where version is not null order by installed_rank")
 			.query()
 			.listOfRows();
-		assertThat(rows).first().satisfies(r -> {
-			assertThat(r.get("version")).isEqualTo("1");
-			assertThat(r.get("description")).isEqualTo("tenants and api keys");
-			assertThat(r.get("success")).isEqualTo(true);
-		});
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2");
+		assertThat(rows).extracting(r -> r.get("description"))
+			.containsExactly("tenants and api keys", "shipments events idempotency");
+		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isEqualTo(true));
+	}
+
+	@Test
+	void v2TablesConstraintsAndTriggersExist() {
+		List<String> constraints = jdbc
+			.sql("select conname from pg_constraint where conrelid = 'events'::regclass order by 1")
+			.query(String.class)
+			.list();
+		assertThat(constraints).contains("pk_events", "fk_events_shipment", "uq_events_natural", "ck_events_payload_hash_len");
+
+		Boolean nullsNotDistinct = jdbc
+			.sql("select i.indnullsnotdistinct from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname = 'uq_events_natural'")
+			.query(Boolean.class)
+			.single();
+		assertThat(nullsNotDistinct).isTrue();
+
+		List<String> triggers = jdbc
+			.sql("select tgname from pg_trigger where tgrelid = 'events'::regclass and not tgisinternal order by 1")
+			.query(String.class)
+			.list();
+		assertThat(triggers).contains("trg_events_append_only");
+
+		Integer defaults = jdbc
+			.sql("select count(*) from information_schema.columns where table_schema = 'public' and table_name in ('shipments', 'events', 'idempotency_keys') and column_default is not null")
+			.query(Integer.class)
+			.single();
+		assertThat(defaults).as("no DB defaults: ids and timestamps come from the application").isZero();
 	}
 
 	@Test
