@@ -376,7 +376,43 @@ retry bookkeeping in a separate transaction only if the generation is unchanged.
 queue row before the record and enqueues in the same transaction. Multi-row queue writers lock in
 `(tenant_id, shipment_id)` order.
 
-## 11. Verified properties (seeded tests, 1000 seeds)
+## 11. Historical state replay (Step 8)
+
+`GET /v1/shipments/{shipmentRef}/state?asOf=<timestamp>` re-derives the shipment's projection from the
+immutable event log as of an instant. No migration, no new dependency, read-only.
+
+- **Derivation**: `ShipmentStateMachine.deriveAsOf(events, asOf)` = `derive({e : occurred_at <= asOf})`:
+  the Step 5 state machine itself (fold order, transition table, return handling, terminal rules, ETA
+  freeze). The boundary is **inclusive**, to the microsecond; events with equal `occurred_at` are included
+  together and folded in the agreed order.
+- **Event-time semantics** (progress.md decision "replay asOf filters on occurred_at"): an event received
+  later but occurring by `asOf` is included. Replay answers "what was the state at asOf, given everything
+  known now", not "what did we believe at asOf" (no received_at filter; that would be a bitemporal query).
+  Consequently a late-arriving event can change the replayed history of earlier instants.
+- **Before the first event**: 200 with `state: PENDING`, `eventCount: 0`, null timestamps.
+- **At or after the last event**: equal to the persisted projection (tested).
+- **Integrity and isolation**: the same read path as the timeline: tenant-scoped shipment lookup (another
+  tenant's ref gives the identical 404) and every stored payload re-canonicalized and checked against
+  `payload_sha256`, including events after `asOf` (a mismatch fails the request with
+  `StoredEventIntegrityException`).
+- **Validation**: `asOf` is required, exactly once, and the only parameter (others, including `tenantId`, →
+  400). Same rule as event times (`EventTimestamp`): ISO-8601 with offset, at most microsecond precision,
+  1970-9999; a `+` offset must be URL-encoded as `%2B` (an unencoded `+` decodes to a space → 400).
+- **Read-only**: a read-only transaction that writes nothing; tests verify shipments, events, exception
+  records and the exception queue are unchanged after replays.
+
+```json
+{"shipmentId":"…","shipmentRef":"R-1","asOf":"2026-09-01T13:00:00Z","state":"OUT_FOR_DELIVERY",
+ "stateSince":"2026-09-01T12:00:00Z","expectedDeliveryAt":"2026-09-01T15:00:00Z",
+ "firstOccurredAt":"2026-09-01T08:00:00Z","lastOccurredAt":"2026-09-01T12:00:00Z",
+ "eventCount":3,"ignoredEventCount":0,"totalEventCount":5,"eventsAfterAsOf":2}
+```
+
+`eventCount` / `ignoredEventCount` / `firstOccurredAt` / `lastOccurredAt` refer to the replayed events
+(occurred by `asOf`); `totalEventCount` counts all stored events and `eventsAfterAsOf` the excluded ones.
+Cost: one shipment lookup plus one read of the shipment's events per call (no caching or snapshots).
+
+## 12. Verified properties (seeded tests, 1000 seeds)
 
 | # | Property |
 |---|---|

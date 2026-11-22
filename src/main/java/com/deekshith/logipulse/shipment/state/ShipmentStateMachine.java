@@ -82,6 +82,17 @@ public final class ShipmentStateMachine {
 				anomalies);
 	}
 
+	/**
+	 * Historical replay: the projection derived from exactly the events whose {@code occurred_at <= asOf}
+	 * (inclusive; event time, not receipt time, so late-arriving events that occurred by {@code asOf} are
+	 * included). Same fold order, transition table and ETA rules as {@link #derive}: it is {@code derive}
+	 * applied to the filtered set. Before the first event the result is PENDING with no events.
+	 */
+	public static ShipmentProjection deriveAsOf(Collection<RecordedEvent> events, Instant asOf) {
+		java.util.Objects.requireNonNull(asOf, "asOf");
+		return derive(events.stream().filter(e -> !e.occurredAt().isAfter(asOf)).toList());
+	}
+
 	static List<RecordedEvent> sortedDistinct(Collection<RecordedEvent> events) {
 		List<RecordedEvent> sorted = new ArrayList<>(events);
 		sorted.sort(RecordedEvent.FOLD_ORDER);

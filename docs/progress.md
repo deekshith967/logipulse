@@ -108,8 +108,16 @@
   over 3 extra concurrency runs and 3 full-suite runs. Lock-order mutation (record first) caught.
   Tests: 279 total. Step 7 complete.
 
+- Step 8: historical state replay, `GET /v1/shipments/{ref}/state?asOf=` (design.md section 11).
+  Pure `ShipmentStateMachine.deriveAsOf` (= derive over events with occurred_at <= asOf; inclusive;
+  event-time semantics, so late-arriving events are included). Same read path as the timeline
+  (tenant-scoped 404, payload hash verification); `asOf` validated with `EventTimestamp`; read-only.
+  No migration or dependency. Tests: 298 total (+9 unit/property incl. differential vs the
+  reference fold and terminal persistence over time, +10 PostgreSQL integration incl. read-only
+  snapshot check). Mutation check: an exclusive boundary fails 7 tests.
+
 ## Next
-- Step 8: awaiting approval.
+- Step 9: awaiting approval.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.
