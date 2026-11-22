@@ -13,9 +13,23 @@
     Long.MAX_VALUE, Instant; stored as structured jsonb (jsonb_typeof, @>, numeric casts);
     Java null -> SQL NULL; updates flushed.
   - Test-only probe table via `src/test/resources/db/testmigration/R__jsonb_probe.sql`.
+- Step 3: multi-tenant API-key authentication (no schema change; V1 already sufficient).
+  - Key format `lp_<8 hex>_<43 base64url>`: 32-byte secret from SecureRandom; the 11-char
+    `key_prefix` (`lp_` + 4 separate random bytes) is non-secret and reveals no secret bits.
+    SHA-256 of the whole key stored in `key_hash`; plaintext returned once, never stored/logged.
+  - `ApiKeyAuthenticationFilter` on `/v1/*`, header `X-API-Key`. Missing, duplicated,
+    malformed, unknown and revoked keys all get one identical 401 problem+json response.
+    `/actuator/health` stays open.
+  - `TenantContext` (ThreadLocal, opened only by the filter in try-with-resources, so always
+    cleared). Code reads it via `requireTenantId()` and passes the id explicitly.
+  - Endpoints: `GET /v1/tenant`; `GET/POST /v1/api-keys`; `GET/DELETE /v1/api-keys/{id}`
+    (DELETE revokes, idempotent). Other tenants' ids behave exactly like unknown ids (404).
+  - Tenant creation: `bootstrap` profile runner (no web server), prints the key once to stdout.
+  - Tests: 66 total (format, services, HTTP auth, isolation, context, bootstrap) with
+    a `MutableClock` replacing the Clock bean, reset before every test.
 
 ## Next
-- Step 3: awaiting approval.
+- Step 4: awaiting approval.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.
@@ -39,3 +53,12 @@
   payloads/hashing (V2 events), decide whether persistence needs its own pinned mapper.
 - Test-only schema lives in `db/testmigration` as repeatable (R__) scripts, loaded only by
   the `it` profile, so it never takes a production version number.
+- Tenant isolation convention (applies to shipments/events next): services take
+  `UUID tenantId` as an explicit first argument taken from `TenantContext`, never from request
+  input; repositories expose only tenant-scoped queries (no unscoped findById/findAll).
+  The single cross-tenant query is `ApiKeyRepository.findByHash`, used only to authenticate.
+  Cross-tenant ids return 404, not 403. New tenant-owned tables carry `tenant_id` and their
+  lookups/unique keys include it.
+- Repositories are small EntityManager classes, not Spring Data interfaces: app-assigned ids
+  persist without merge's extra SELECT, and no global finders are exposed by default.
+- TenantContext is thread-bound; async work must receive the tenant id as an argument.
