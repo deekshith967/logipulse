@@ -24,9 +24,31 @@ public record ShipmentProjection(ShipmentState state, Instant stateSince, Instan
 		anomalies = List.copyOf(anomalies);
 	}
 
-	/** One anomaly. Identifies the event by its fold key fields, never by id. */
-	public record Anomaly(AnomalyKind kind, String eventType, Instant occurredAt, String location,
-			ShipmentState stateBefore) {
+	/**
+	 * One anomaly of one event. {@code event} is the anomalous stored event itself (its full fold key,
+	 * never an id), so callers can map it back to the stored row unambiguously. A single derivation
+	 * reports at most one anomaly per event.
+	 */
+	public record Anomaly(AnomalyKind kind, RecordedEvent event, ShipmentState stateBefore) {
+
+		public Anomaly {
+			java.util.Objects.requireNonNull(kind, "kind");
+			java.util.Objects.requireNonNull(event, "event");
+			java.util.Objects.requireNonNull(stateBefore, "stateBefore");
+		}
+
+		public String eventType() {
+			return event.eventType();
+		}
+
+		public Instant occurredAt() {
+			return event.occurredAt();
+		}
+
+		public String location() {
+			return event.location();
+		}
+
 	}
 
 }

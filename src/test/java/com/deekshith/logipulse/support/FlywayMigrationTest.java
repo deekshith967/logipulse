@@ -31,7 +31,7 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 		MigrationInfo[] applied = flyway.info().applied();
 		assertThat(applied).isNotEmpty().allSatisfy(m -> assertThat(m.getState()).isEqualTo(MigrationState.SUCCESS));
 		assertThat(flyway.info().pending()).isEmpty();
-		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("3");
+		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
 	}
 
 	@Test
@@ -40,9 +40,9 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 			.sql("select version, description, success from flyway_schema_history where version is not null order by installed_rank")
 			.query()
 			.listOfRows();
-		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2", "3");
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2", "3", "4");
 		assertThat(rows).extracting(r -> r.get("description"))
-			.containsExactly("tenants and api keys", "shipments events idempotency", "shipment state projection");
+			.containsExactly("tenants and api keys", "shipments events idempotency", "shipment state projection", "exception records");
 		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isEqualTo(true));
 	}
 
@@ -103,8 +103,9 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 			.sql("select conname from pg_constraint where conrelid = 'api_keys'::regclass order by 1")
 			.query(String.class)
 			.list();
+		// uq_api_keys_tenant_id is added by V4 (tenant-safe actor references); the V1 constraints are unchanged.
 		assertThat(constraints).containsExactlyInAnyOrder("pk_api_keys", "fk_api_keys_tenant", "uq_api_keys_hash",
-				"ck_api_keys_hash_len", "ck_api_keys_revoked_after_created");
+				"ck_api_keys_hash_len", "ck_api_keys_revoked_after_created", "uq_api_keys_tenant_id");
 	}
 
 }

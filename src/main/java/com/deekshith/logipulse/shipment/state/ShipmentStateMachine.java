@@ -95,7 +95,7 @@ public final class ShipmentStateMachine {
 	}
 
 	private static Anomaly anomaly(AnomalyKind kind, RecordedEvent event, ShipmentState before) {
-		return new Anomaly(kind, event.eventType(), event.occurredAt(), event.location(), before);
+		return new Anomaly(kind, event, before);
 	}
 
 }

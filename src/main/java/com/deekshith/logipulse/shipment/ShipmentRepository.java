@@ -42,6 +42,20 @@ public class ShipmentRepository {
 			.update() == 1;
 	}
 
+	/**
+	 * Exception worker: share-locks the shipment if no writer holds it, so its projection cannot change
+	 * during evaluation. Never waits ({@code SKIP LOCKED}): empty if ingestion is writing it right now.
+	 *
+	 * @return the persisted event_count, or empty if the row is locked by a writer
+	 */
+	public java.util.Optional<Integer> tryShareLock(UUID tenantId, UUID shipmentId) {
+		return jdbc.sql("select event_count from shipments where tenant_id = :tenantId and id = :id for share skip locked")
+			.param("tenantId", tenantId)
+			.param("id", shipmentId)
+			.query(Integer.class)
+			.optional();
+	}
+
 	/** Locks the tenant's shipment row until the transaction ends and returns its id. */
 	public UUID lockByRef(UUID tenantId, String shipmentRef) {
 		return jdbc.sql("select id from shipments where tenant_id = :tenantId and shipment_ref = :ref for update")

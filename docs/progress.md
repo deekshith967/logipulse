@@ -74,8 +74,42 @@
   - Tests: 187 total; `ShipmentReadApiTest` (21). Mutation check: removing the tenant predicate
     from the read queries fails 14 of them.
 
+- Step 7 (design approved; spec in design.md section 10). Phase 1 done: pure rule engine
+  `exceptions.rules` (ExceptionRules, ExceptionThresholds, DetectionKeys, EventFingerprint
+  LP-EVENT-FP/1, Candidate/Evaluation). STALLED/LATE/ANOMALY rules, historical set-once
+  condition clearing, nextDueAt. Approved additive change: `ShipmentProjection.Anomaly` now
+  carries its `RecordedEvent` (transition semantics unchanged). Tests: 220 total (+33 Phase 1,
+  incl. invariant I11 "at most one anomaly per event"); mutation check fails 7 tests.
+
+  Phase 2 done: `V4__exception_records.sql` (exception_records with tenant-safe shipment and
+  actor FKs, episode key, one-active partial index, lifecycle/actor/time checks; exception_checks
+  queue with generation, parking, watermark; `uq_api_keys_tenant_id`). Precondition verified
+  read-only: compose DB still at V1, no api_keys rows. Schema only, nothing writes to it yet.
+  Tests: 236 total (+16 `ExceptionSchemaTest`, Flyway test updated to V4).
+
+  Phase 3 done: ingestion enqueue (same transaction, shipment_id order); `ExceptionWorker` (Tx A
+  claim/evaluate/write/reschedule, Tx B generation-guarded retry bookkeeping, backoff, per-cycle
+  exclusion, abort after 3 failures); `ExceptionReconciliation` sweep; scheduler (disabled in the
+  `it` and `bootstrap` profiles); `ExceptionProperties`. Tests: 260 total (+24: 20 worker
+  integration incl. overdue-row retry race with ingestion and resolution-style enqueue, blocked
+  episode, historical clearing, terminal invalid-ETA reconciliation; 4 configuration). Mutation
+  check: removing the generation guard fails 3 race tests.
+
+  Phase 4 done: `GET /v1/exceptions` (status ACTIVE default / OPEN / ACKNOWLEDGED / RESOLVED / ALL,
+  type, shipmentRef, paging, deterministic order), `GET /v1/exceptions/{id}`, `POST .../acknowledge`
+  (idempotent; 409 if resolved), `POST .../resolve` (note required; 409 if resolved; enqueues the
+  shipment first, same transaction). Tests: 273 total (+13 `ExceptionApiTest`, including the blocked
+  episode released through the API); Step 6's "not implemented" test replaced by one asserting the
+  route serves only persisted records. Mutation check: removing the tenant predicate fails 7 tests.
+
+  Phase 5 done: `ExceptionConcurrencyTest` (6): 8 workers x 50 shipments, resolution vs worker (50,
+  both orders), deterministic queue-row-before-record lock order, ack vs worker (50), one-active
+  index race, ingestion + workers + resolutions + sweeps converging to a fresh evaluation. Stable
+  over 3 extra concurrency runs and 3 full-suite runs. Lock-order mutation (record first) caught.
+  Tests: 279 total. Step 7 complete.
+
 ## Next
-- Step 7: awaiting approval (exception worker + records, per design.md section 8 proposal).
+- Step 8: awaiting approval.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.

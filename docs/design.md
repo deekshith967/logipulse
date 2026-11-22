@@ -204,7 +204,12 @@ index: the unique `(tenant_id, shipment_ref)` index serves ref lookups and the e
 `(tenant_id, shipment_id, occurred_at)` index serves timelines. A `(tenant_id, state, created_at)` index
 (V4) is the first candidate once per-tenant shipment counts make filtered listings slow.
 
-### `GET /v1/exceptions`: not implemented (missing dependency)
+### `GET /v1/exceptions`: implemented in Step 7 (see section 10)
+
+The note below is the Step 6 record of why the route was deferred; the proposed design was approved,
+refined and implemented in Step 7.
+
+#### Step 6 note: not implemented (missing dependency)
 
 There is no exception-record model: no table, no worker. Shipment anomaly counts and the `EXCEPTION`
 state are not exception records, so serving them under this route would be misleading. The route
@@ -219,7 +224,159 @@ returns 404. Proposed minimal design for the exception-worker step (needs approv
   records. Resolution is explicit (no auto-resolve, per progress.md).
 - Then `GET /v1/exceptions?status=OPEN` with the same tenant scoping and pagination as listings.
 
-## 9. Verified properties (seeded tests, 1000 seeds)
+## 10. Exception management (Step 7, approved design)
+
+Implementation status: **Phase 1 done** (pure rule engine, `com.deekshith.logipulse.exceptions.rules`);
+**Phase 2 done** (`V4__exception_records.sql`); **Phase 3 done** (worker, queue writes, scheduling,
+reconciliation); **Phase 4 done** (lifecycle API); **Phase 5 done** (concurrency verification). Step 7 is
+complete.
+
+### Concurrency verification (Phase 5)
+`ExceptionConcurrencyTest`, real parallel transactions on PostgreSQL 17; any thread exception (including
+deadlocks) fails the test, and forced interleavings use held locks instead of timing:
+- 8 workers × 50 due shipments, 3 rounds: each shipment evaluated exactly once, 100 records, no failures.
+- Resolution racing the worker, 50 shipments in both orders: no deadlock; every blocked episode E2 opened
+  exactly once after its E1 was resolved.
+- Deterministic lock order: with the queue row held, a resolution waits **without** holding the record
+  (verified with `FOR UPDATE NOWAIT`). Swapping the resolve order (record first) fails this test.
+- Acknowledgement racing condition-cleared marking, 50 times: both changes applied, all checks hold.
+- Two concurrent inserts of different STALLED episodes: the second waits on the uncommitted index entry,
+  then does nothing; exactly one active record.
+- Ingestion + 3 workers + resolutions + sweeps together: no failures; generations only increase; a fresh
+  evaluation of every shipment finds nothing left to open and no unmarked ended condition; at most one
+  active STALLED/LATE per shipment.
+
+Test isolation note: the reconciliation sweep is global by design. In the shared test database other test
+classes leave deliberately broken shipments (failure-trigger refs, tampered payload hashes), so the mixed
+concurrency test uses a package-private tenant-scoped `sweep(rulesVersion, onlyTenant)` seam, and worker
+tests park other tenants' rows after a global sweep. Production always sweeps every tenant.
+
+### Exception API (Phase 4)
+
+All routes are under `/v1/*` (API-key filter; identical 401 for missing, unknown or revoked keys). The
+tenant and the actor (the calling API key) come from `TenantContext`; another tenant's record returns
+exactly the same 404 as an unknown id. Errors are `application/problem+json`.
+
+| Route | Behaviour |
+|---|---|
+| `GET /v1/exceptions` | `status` = `ACTIVE` (default: OPEN + ACKNOWLEDGED), `OPEN`, `ACKNOWLEDGED`, `RESOLVED` or `ALL`; `type` (STALLED, LATE, ANOMALY); `shipmentRef` (exact); `page` / `size` (20, max 100). Order: `opened_at desc, shipment_ref, exception_type, detection_key` (byte order, unique). Unknown or repeated parameters (incl. `tenantId`) → 400. |
+| `GET /v1/exceptions/{id}` | One record. No query parameters. |
+| `POST /v1/exceptions/{id}/acknowledge` | OPEN → ACKNOWLEDGED (time, actor). Already ACKNOWLEDGED → 200 unchanged. RESOLVED → 409. |
+| `POST /v1/exceptions/{id}/resolve` | Body `{"resolutionNote": "..."}` (stripped, 1-1000 chars, else 400). OPEN / ACKNOWLEDGED → RESOLVED (time, actor, note). RESOLVED → 409; the original note is never overwritten. |
+
+Resolve runs in one transaction: it first enqueues the shipment (`ExceptionCheckQueue.enqueue`: due now,
+generation +1, attempts unchanged), which locks the queue row before the record (approved lock order),
+then updates the record conditionally (`WHERE status IN ('OPEN','ACKNOWLEDGED')`). A failed resolve rolls
+back its enqueue. Acknowledge touches only the record and does not enqueue.
+
+```json
+{"id":"…","shipmentId":"…","shipmentRef":"S-A","type":"LATE","detectionKey":"ETA=2026-10-01T12:00:00.000000Z",
+ "status":"RESOLVED","details":{"state":"OUT_FOR_DELIVERY","expectedDeliveryAt":"2026-10-01T12:00:00.000000Z","grace":"PT1H"},
+ "openedAt":"…","acknowledgedAt":"…","acknowledgedBy":{"keyId":"…","keyPrefix":"lp_1a2b3c4d"},
+ "resolvedAt":"…","resolvedBy":{"keyId":"…","keyPrefix":"lp_1a2b3c4d"},"resolutionNote":"carrier confirmed new ETA",
+ "conditionClearedAt":null}
+```
+
+Actors are shown by key id and non-secret prefix (tenant-scoped join) and remain shown after the key is
+revoked; a revoked key cannot act. Lifecycle timestamps must not precede `opened_at` (DB check): with clock
+skew between instances, a resolve on an instance whose clock is behind the worker's would be rejected
+(known limitation; NTP-synchronised clocks are assumed).
+
+### Phase 3 as implemented
+- **Ingestion** (`EventIngestionService`): inside its transaction, after the projections, enqueues every
+  shipment with new events via `ExceptionCheckQueue.enqueueAfterIngestion` (due now, attempts 0,
+  generation +1), in shipment_id order. Duplicate-only batches enqueue nothing.
+- **Worker** (`ExceptionWorker.runOnce`): one shipment per `REQUIRES_NEW` transaction (Tx A): claim
+  `FOR UPDATE SKIP LOCKED`, `ShipmentRepository.tryShareLock` (`FOR SHARE SKIP LOCKED`; locked → skipped,
+  stays due), read the event log via `EventLogReader` (hashes verified), evaluate, open INSERT candidates
+  with `ON CONFLICT DO NOTHING`, set `condition_cleared_at` once, then reschedule/park with the watermark
+  (success also resets attempts and last_error). On failure Tx A is rolled back and Tx B
+  (`recordFailure`) writes attempts / last_attempt_at / last_error / backoff `min(2^attempt min, 60 min)`
+  only if the generation is unchanged. Each shipment is tried once per cycle; the cycle aborts after 3
+  consecutive failures. A mismatch between the persisted event_count and the event log is logged as a
+  warning (rules use the event log, so the result is still correct).
+- **Reconciliation** (`ExceptionReconciliation.sweep`): the section-7 conditions (a)-(d), keyset batches
+  of `reconciliation.batch-size` over `(tenant_id, id)`, `enqueueWithoutWaiting` per row.
+- **Scheduling** (`ExceptionSchedulingConfiguration`): `@Scheduled(fixedDelay)` worker, cron sweep in UTC,
+  sweep on `ApplicationReadyEvent`; disabled when `logipulse.exceptions.worker.enabled=false` (the `it`
+  test profile and the one-shot `bootstrap` profile, whose process must exit after the runner).
+- **Configuration** (`ExceptionProperties`, `logipulse.exceptions.*`): threshold overrides merged onto the
+  approved defaults and validated at startup.
+
+V4 as implemented matches the approved schema, plus three small additive checks in the same style:
+`ck_exception_detection_key_not_blank`, `ck_exception_details_is_object` (details must be a JSON object)
+and `evaluated_rules_version >= 1` inside `ck_exception_checks_watermark`. It also adds
+`uq_api_keys_tenant_id UNIQUE (tenant_id, id)` on api_keys (new constraint in V4; V1 not edited), the
+target of the tenant-safe actor foreign keys. Referenced API keys cannot be deleted (NO ACTION); they are
+only ever revoked, so historical actors stay valid.
+
+### Principles
+The worker only **opens** records; status changes only through explicit API calls (no auto-resolve).
+Rules are a pure function `ExceptionRules.evaluate(events, activeRecords, now, thresholds)`; `now`
+comes from the injected Clock. State, frontier and ETA come from `ShipmentStateMachine.derive` (the
+same function ingestion used for the projection). Events and the projection are only read.
+
+### Types, conditions and episode identities (`detection_key`)
+
+| Type | Condition holds | Detection key |
+|---|---|---|
+| STALLED | state non-terminal and `now - T >= threshold(state)`; T = frontier instant = max occurred_at over all events (incl. ignored/unknown) | `T=<T>` |
+| LATE | state non-terminal and not RETURNING, ETA set, `now >= ETA + grace` | `ETA=<ETA>` |
+| ANOMALY | the event has an anomaly in `derive(S)` (any of the five kinds) | `EVENT=<event id>` |
+
+Instants in keys: UTC, exactly six fractional digits (`2026-09-01T10:00:00.000000Z`).
+
+- **STALLED episode = T.** Equal-timestamp events and late-arriving older events never start a new
+  episode, even if they change the derived state; any strictly newer event does (state change,
+  "stays" scan, ignored or unknown event). State is not part of the identity.
+- **One ANOMALY record per stored event for its lifetime.** A classification change (e.g.
+  INVALID_TRANSITION → AFTER_TERMINAL) creates no new record; the original `details` are kept; the
+  record stays active. A derivation reports at most one anomaly per event (Step 5 invariant I11).
+- Progress point P = the last event in fold order at T; its id and fingerprint go into STALLED
+  `details` for traceability only.
+
+### Fingerprint `LP-EVENT-FP/1`
+`lowercase hex(SHA-256(encode))`, `encode = ascii("LP-EVENT-FP/1") || field(event_type) ||
+field(occurred_at) || field(location) || field(payload_sha256)`, with `field(null) = 0x00` and
+`field(bytes) = 0x01 || uint32 big-endian length || bytes`. Length prefixes make delimiters harmless;
+null differs from empty; `payload_sha256` is the stored hash of the canonical payload.
+
+### Thresholds (configurable; approved defaults)
+STALLED: PENDING 72h, LABEL_CREATED 72h, IN_TRANSIT 48h, OUT_FOR_DELIVERY 12h, DELIVERY_FAILED 48h,
+EXCEPTION 24h, RETURNING 120h (all non-terminal states required, positive). LATE grace 60 minutes
+(>= 0). Wall-clock UTC, no business-day calendar.
+
+### Condition ended (`condition_cleared_at`, historical, set once)
+
+| Type | Ended when |
+|---|---|
+| STALLED (T_r) | frontier advanced beyond T_r, or the state is terminal |
+| LATE (ETA_r) | state terminal or RETURNING, or the ETA is no longer ETA_r |
+| ANOMALY (event) | the event no longer has **any** anomaly (a changed kind does not end it) |
+
+Set once, never cleared or updated; never changes status, details or detection key. If a late older
+event later makes the state non-terminal again, the timestamp stays set and the original STALLED/LATE
+episode is never reopened (its key exists); a new STALLED episode needs fresh progress (new T), a new
+LATE episode a new ETA.
+
+### Scheduling (`nextDueAt`)
+Earliest of the STALLED deadline (T + threshold, if non-terminal) and the LATE deadline (ETA + grace,
+if in scope) that is strictly after now; overdue conditions contribute nothing; none → park the queue
+row. Every way a new record can become insertable re-enqueues: new events (ingestion), a future
+deadline (kept due_at), resolving a blocking record (resolution, same transaction), threshold/rules
+changes and missed enqueues (reconciliation sweep with the event-count + `RULES_VERSION` watermark).
+
+### Approved persistence and concurrency design (Phases 2-4)
+V4 adds `exception_records` (composite tenant FKs to shipments and api_keys actors; episode unique key;
+partial unique index allowing one active STALLED/LATE per shipment; lifecycle/actor/time CHECKs) and
+`exception_checks` (one row per shipment, never deleted; `due_at` NULL = parked; monotonically
+increasing `generation` bumped by every write; evaluation watermark). Worker: one shipment per
+transaction, `FOR UPDATE SKIP LOCKED` on the queue row and `FOR SHARE SKIP LOCKED` on the shipment;
+retry bookkeeping in a separate transaction only if the generation is unchanged. Resolution locks the
+queue row before the record and enqueues in the same transaction. Multi-row queue writers lock in
+`(tenant_id, shipment_id)` order.
+
+## 11. Verified properties (seeded tests, 1000 seeds)
 
 | # | Property |
 |---|---|

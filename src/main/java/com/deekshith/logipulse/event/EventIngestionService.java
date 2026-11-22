@@ -1,5 +1,6 @@
 package com.deekshith.logipulse.event;
 
+import com.deekshith.logipulse.exceptions.queue.ExceptionCheckQueue;
 import com.deekshith.logipulse.idempotency.IdempotencyRepository;
 import com.deekshith.logipulse.idempotency.IdempotencyRepository.StoredResponse;
 import com.deekshith.logipulse.shipment.ShipmentRepository;
@@ -36,6 +37,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>After the whole batch, for each shipment that received a new event and while still holding its
  * row lock: load all of its stored events and derive the projection with the pure
  * {@link ShipmentStateMachine} (state, state_since, expected_delivery_at, counts, first/last).</li>
+ * <li>Enqueue each shipment with new events for exception evaluation (exception_checks: due now,
+ * attempts reset, generation incremented), in shipment_id order.</li>
  * <li>Store the response on the idempotency record.</li>
  * </ol>
  * Any failure rolls back all of it, including the claim, so the key can be retried.
@@ -58,13 +61,16 @@ public class EventIngestionService {
 
 	private final JsonMapper jsonMapper;
 
+	private final ExceptionCheckQueue exceptionChecks;
+
 	EventIngestionService(IdempotencyRepository idempotency, ShipmentRepository shipments, EventRepository events,
-			Clock clock, JsonMapper jsonMapper) {
+			Clock clock, JsonMapper jsonMapper, ExceptionCheckQueue exceptionChecks) {
 		this.idempotency = idempotency;
 		this.shipments = shipments;
 		this.events = events;
 		this.clock = clock;
 		this.jsonMapper = jsonMapper;
+		this.exceptionChecks = exceptionChecks;
 	}
 
 	/** The HTTP result of an ingestion; {@code replayed} is true when it came from a stored response. */
@@ -138,6 +144,16 @@ public class EventIngestionService {
 			}
 			shipments.writeProjection(tenantId, shipmentId, projection, receivedAt);
 		}
+
+		// Request exception re-evaluation for every shipment with new events, in the same transaction
+		// (queue rows are locked after the shipments, in shipment_id order).
+		List<ExceptionCheckQueue.ShipmentKey> toCheck = new ArrayList<>();
+		shipmentIds.forEach((ref, id) -> {
+			if (changedShipments.contains(id)) {
+				toCheck.add(new ExceptionCheckQueue.ShipmentKey(id, ref));
+			}
+		});
+		exceptionChecks.enqueueAfterIngestion(tenantId, toCheck, receivedAt);
 
 		String body = jsonMapper.writeValueAsString(new IngestionResponse(receivedAt, created,
 				results.size() - created, shipmentsCreated, results));

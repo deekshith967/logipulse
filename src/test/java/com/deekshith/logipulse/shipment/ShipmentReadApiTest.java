@@ -434,9 +434,13 @@ class ShipmentReadApiTest extends PostgresIntegrationTest {
 	}
 
 	@Test
-	void exceptionsEndpointIsDeliberatelyNotImplemented() throws Exception {
-		// No exception-record model exists yet; nothing is served rather than fabricated data.
-		getAs(keyA, get("/v1/exceptions")).andExpect(status().isNotFound());
+	void exceptionsEndpointServesOnlyPersistedRecords() throws Exception {
+		// Step 7 implemented exception records. Shipment state and anomaly counts are never presented as
+		// exception records: this tenant has shipments (one in EXCEPTION state for tenant B) but no records.
+		getAs(keyA, get("/v1/exceptions")).andExpect(status().isOk())
+			.andExpect(jsonPath("$.content", hasSize(0)))
+			.andExpect(jsonPath("$.totalElements").value(0));
+		getAs(keyB, get("/v1/exceptions?status=ALL")).andExpect(jsonPath("$.totalElements").value(0));
 		getAs(null, get("/v1/exceptions")).andExpect(status().isUnauthorized());
 	}
 

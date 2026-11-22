@@ -86,13 +86,13 @@ class ShipmentStateMachinePropertyTest {
 		for (RecordedEvent e : seq) {
 			var type = EventType.of(e.eventType());
 			if (type.isEmpty()) {
-				anomalies.add(new Anomaly(AnomalyKind.UNKNOWN_EVENT_TYPE, e.eventType(), e.occurredAt(), e.location(), state));
+				anomalies.add(new Anomaly(AnomalyKind.UNKNOWN_EVENT_TYPE, e, state));
 				ignored++;
 				continue;
 			}
 			StepZeroTable.Expected x = StepZeroTable.expected(state, ri, type.get());
 			if (x.rejection() != null) {
-				anomalies.add(new Anomaly(x.rejection(), e.eventType(), e.occurredAt(), e.location(), state));
+				anomalies.add(new Anomaly(x.rejection(), e, state));
 				ignored++;
 				continue;
 			}
@@ -105,7 +105,7 @@ class ShipmentStateMachinePropertyTest {
 					eta = null;
 				}
 				else if (d.kind() == EstimatedDelivery.Kind.INVALID) {
-					anomalies.add(new Anomaly(AnomalyKind.INVALID_ESTIMATED_DELIVERY, e.eventType(), e.occurredAt(), e.location(), state));
+					anomalies.add(new Anomaly(AnomalyKind.INVALID_ESTIMATED_DELIVERY, e, state));
 				}
 			}
 			if (x.target() != state) {
@@ -299,6 +299,28 @@ class ShipmentStateMachinePropertyTest {
 			}
 		}
 		assertThat(anomalies).containsKeys(AnomalyKind.values());
+	}
+
+	/**
+	 * I11 (relied on by Step 7: one ANOMALY record per stored event): within one derivation every event has
+	 * at most one anomaly, and each anomaly refers to one of the input events. Non-applied events get exactly
+	 * one transition/type anomaly and their ETA is never read; applied events can only get
+	 * INVALID_ESTIMATED_DELIVERY.
+	 */
+	@Test
+	void i11AtMostOneAnomalyPerEventInOneDerivation() {
+		int withAnomalies = 0;
+		for (long seed = 0; seed < SEEDS; seed++) {
+			List<RecordedEvent> s = randomSet(new Random(seed));
+			ShipmentProjection p = ShipmentStateMachine.derive(s);
+			List<RecordedEvent> anomalous = p.anomalies().stream().map(Anomaly::event).toList();
+			assertThat(anomalous).as("seed %d", seed).doesNotHaveDuplicates();
+			assertThat(s).as("seed %d", seed).containsAll(anomalous);
+			if (!anomalous.isEmpty()) {
+				withAnomalies++;
+			}
+		}
+		assertThat(withAnomalies).as("sets with anomalies").isGreaterThan(100);
 	}
 
 }
