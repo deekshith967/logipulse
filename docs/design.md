@@ -121,7 +121,8 @@ V3 adds to `shipments`: `state varchar(20) NOT NULL` (CHECK: the 10 states, CANC
 `expected_delivery_at timestamptz`, `ignored_event_count integer NOT NULL`
 (CHECK `0 <= ignored_event_count <= event_count`). No defaults: V3 fails loudly on a non-empty table.
 
-In the ingestion transaction (lock order: idempotency key, then shipments sorted by ref), after the
+In the ingestion transaction (lock order: idempotency key, then shipments sorted by ref, then, since
+Step 7, the changed shipments' `exception_checks` rows sorted by shipment_id), after the
 batch's events are inserted and while each changed shipment's row lock is still held: load all of
 its events, derive, write every projection column (`updated_at` from the injected Clock). Concurrent
 writers queue on the row lock; under READ COMMITTED each statement sees the previous writer's committed
@@ -202,7 +203,7 @@ when empty or past the end). Detail: one query. Timeline: two queries (shipment,
 one grouped query. No N+1. SQL is built only from constant fragments; all inputs are bound. No new
 index: the unique `(tenant_id, shipment_ref)` index serves ref lookups and the existing
 `(tenant_id, shipment_id, occurred_at)` index serves timelines. A `(tenant_id, state, created_at)` index
-(V4) is the first candidate once per-tenant shipment counts make filtered listings slow.
+(in a future migration) is the first candidate once per-tenant shipment counts make filtered listings slow.
 
 ### `GET /v1/exceptions`: implemented in Step 7 (see section 10)
 

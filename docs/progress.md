@@ -69,8 +69,8 @@
     `GET /v1/shipments/{ref}`, `GET /v1/shipments/{ref}/timeline` (fold order, verbatim
     canonical payload, hash re-verified), `GET /v1/shipments/summary` (one GROUP BY, all states).
   - Reads return the persisted projection; never re-derived. Other-tenant refs give the same 404.
-  - `GET /v1/exceptions` NOT implemented: no exception-record model exists. Proposed design in
-    design.md (exception_records table + idempotent worker, explicit resolution only).
+  - `GET /v1/exceptions` was deferred here (no exception-record model existed yet); it was
+    designed and implemented in Step 7.
   - Tests: 187 total; `ShipmentReadApiTest` (21). Mutation check: removing the tenant predicate
     from the read queries fails 14 of them.
 
@@ -116,8 +116,15 @@
   reference fold and terminal persistence over time, +10 PostgreSQL integration incl. read-only
   snapshot check). Mutation check: an exclusive boundary fails 7 tests.
 
+- Step 9: CI and repository readiness. GitHub Actions workflow `.github/workflows/ci.yml`
+  (push and pull request; Java 17 Temurin; Maven cache; `./mvnw -B -ntp verify`; Testcontainers on
+  the runner's Docker; read-only permissions; surefire reports uploaded on failure). README rewritten
+  (overview, features, architecture with Mermaid diagram, setup, API examples, replay, exceptions,
+  limitations). design.md and progress.md reviewed against the implementation.
+
 ## Next
-- Step 9: awaiting approval.
+- Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
+  per-tenant thresholds, business-day calendar, a non-owner database role for production.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.
@@ -127,10 +134,12 @@
   Never received_at or id. Same order for expected_delivery_at.
 - First event for an unknown shipment_ref creates it: INSERT ... ON CONFLICT DO NOTHING,
   then SELECT ... FOR UPDATE.
-- Test isolation: fresh tenant per test; TRUNCATE for cross-tenant worker tests.
+- Test isolation: fresh tenant per test in one shared PostgreSQL container; no data is wiped.
+  Cross-tenant processes (exception worker, reconciliation sweep) are isolated by parking other
+  tenants' queue rows (never deleting them) or by the package-private tenant-scoped sweep seam.
 - Replay asOf filters on occurred_at, under /v1. Tenants/keys via bootstrap-profile runner.
 - No auto-resolve of exceptions. jqwik to be tried later; seeded JUnit tests until then.
-- Pending OK: add payload_sha256 to events natural key (V2).
+- Done in V2: payload_sha256 is part of the events natural key.
 - JSON in Hibernate goes through `persistence.Jackson3JsonFormatMapper` (Spring Boot's
   Jackson 3 JsonMapper). Hibernate 7.2 only ships a Jackson 2 mapper and would silently use
   the Jackson 2 databind that flyway-core pulls in; a test asserts the Jackson 3 mapper.
@@ -143,8 +152,10 @@
   cannot change a hash. (Hibernate JSON mapping stays for other jsonb attributes.)
 - Event write path uses explicit SQL (JdbcClient in the JPA transaction): ON CONFLICT and
   FOR UPDATE semantics must be exact. Timestamps bound as OffsetDateTime UTC (`SqlTime`).
-- Lock order for ingestion: idempotency key, then shipments sorted by ref. Keep this order
-  in any future writer to avoid deadlocks.
+- Lock order for ingestion: idempotency key, then shipments sorted by ref, then the changed
+  shipments' exception_checks rows sorted by shipment_id. Every writer of several queue rows uses
+  (tenant_id, shipment_id) order; resolution locks the queue row before the exception record; the
+  exception worker never waits (SKIP LOCKED). Keep these orders in any future writer.
 - Superseded in Step 5: event_type must be one of the 12 supported types (400 otherwise); the
   DB keeps only the V2 format check so new types need no migration. Fold order "type ordinal"
   is the explicit `EventType.tieBreak`, never `Enum.ordinal()`.
@@ -154,7 +165,8 @@
   terminal-entering event and any later event (incl. same-terminal) never change it.
 - Shipment state changes never resolve exception records (no auto-resolve).
 - Changing ranks/tie-breaks or the transition table re-derives history: treat as a versioned
-  change and recompute projections (replay step).
+  change and recompute projections. No bulk recompute command exists yet (Step 8's replay is a
+  read-only, per-request derivation); raise ExceptionRules.RULES_VERSION when exception rules change.
 - occurredAt: ISO-8601 with offset, max microsecond precision (timestamptz), 1970..9999.
   Different spellings of the same instant are semantic duplicates, but make a different
   request hash (idempotency compares the canonical request body).
@@ -162,10 +174,12 @@
 - Idempotency records have no expiry yet; events TRUNCATE is not blocked (owner-only op).
 - Test-only schema lives in `db/testmigration` as repeatable (R__) scripts, loaded only by
   the `it` profile, so it never takes a production version number.
-- Tenant isolation convention (applies to shipments/events next): services take
+- Tenant isolation convention (applies to every feature): services take
   `UUID tenantId` as an explicit first argument taken from `TenantContext`, never from request
   input; repositories expose only tenant-scoped queries (no unscoped findById/findAll).
-  The single cross-tenant query is `ApiKeyRepository.findByHash`, used only to authenticate.
+  The only cross-tenant statements are `ApiKeyRepository.findByHash` (to authenticate) and the
+  system processes' work discovery: the exception worker's queue claim and the reconciliation
+  sweep. Everything after a claim uses the claimed tenant id explicitly.
   Cross-tenant ids return 404, not 403. New tenant-owned tables carry `tenant_id` and their
   lookups/unique keys include it.
 - Repositories are small EntityManager classes, not Spring Data interfaces: app-assigned ids
