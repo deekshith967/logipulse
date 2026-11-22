@@ -2,6 +2,8 @@ package com.deekshith.logipulse.shipment;
 
 import static com.deekshith.logipulse.common.SqlTime.utc;
 
+import com.deekshith.logipulse.shipment.state.ShipmentProjection;
+import com.deekshith.logipulse.shipment.state.ShipmentStateMachine;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,8 +30,9 @@ public class ShipmentRepository {
 	 */
 	public boolean insertIfAbsent(UUID tenantId, UUID newShipmentId, String shipmentRef, Instant now) {
 		return jdbc.sql("""
-				insert into shipments (id, tenant_id, shipment_ref, created_at, updated_at, event_count)
-				values (:id, :tenantId, :ref, :now, :now, 0)
+				insert into shipments (id, tenant_id, shipment_ref, created_at, updated_at, event_count,
+				                       state, ignored_event_count)
+				values (:id, :tenantId, :ref, :now, :now, 0, 'PENDING', 0)
 				on conflict (tenant_id, shipment_ref) do nothing
 				""")
 			.param("id", newShipmentId)
@@ -49,24 +52,34 @@ public class ShipmentRepository {
 	}
 
 	/**
-	 * Recomputes the projection from the full event log of this shipment. Call only while holding
-	 * the row lock from {@link #lockByRef}, so no concurrent ingestion can interleave.
+	 * Writes a projection derived by {@link ShipmentStateMachine} from the shipment's complete event
+	 * set. Call only while holding the row lock from {@link #lockByRef}, after the events were loaded
+	 * under that lock, so no concurrent ingestion can make it stale. {@code now} (from the injected
+	 * Clock) only sets updated_at; every other value comes from the events.
 	 */
-	public void recomputeProjection(UUID tenantId, UUID shipmentId, Instant now) {
+	public void writeProjection(UUID tenantId, UUID shipmentId, ShipmentProjection projection, Instant now) {
 		int updated = jdbc.sql("""
-				update shipments s
-				   set event_count       = agg.cnt,
-				       first_occurred_at = agg.first_at,
-				       last_occurred_at  = agg.last_at,
-				       updated_at        = greatest(s.updated_at, :now)
-				  from (select count(*)::int as cnt, min(occurred_at) as first_at, max(occurred_at) as last_at
-				          from events
-				         where tenant_id = :tenantId and shipment_id = :shipmentId) agg
-				 where s.tenant_id = :tenantId and s.id = :shipmentId
+				update shipments
+				   set state                = :state,
+				       state_since          = cast(:stateSince as timestamptz),
+				       expected_delivery_at = cast(:eta as timestamptz),
+				       event_count          = :eventCount,
+				       ignored_event_count  = :ignored,
+				       first_occurred_at    = cast(:first as timestamptz),
+				       last_occurred_at     = cast(:last as timestamptz),
+				       updated_at           = greatest(updated_at, :now)
+				 where tenant_id = :tenantId and id = :shipmentId
 				""")
+			.param("state", projection.state().name())
+			.param("stateSince", utc(projection.stateSince()))
+			.param("eta", utc(projection.expectedDeliveryAt()))
+			.param("eventCount", projection.eventCount())
+			.param("ignored", projection.ignoredEventCount())
+			.param("first", utc(projection.firstOccurredAt()))
+			.param("last", utc(projection.lastOccurredAt()))
+			.param("now", utc(now))
 			.param("tenantId", tenantId)
 			.param("shipmentId", shipmentId)
-			.param("now", utc(now))
 			.update();
 		if (updated != 1) {
 			throw new IllegalStateException("Shipment " + shipmentId + " not found for tenant " + tenantId);

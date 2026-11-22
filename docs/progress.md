@@ -45,8 +45,26 @@
   - Tests: 108 total; ingestion over HTTP, 5 concurrency scenarios (stable over repeated runs),
     append-only + composite FK, mid-batch rollback (test-only trigger), canonical golden hash.
 
+- Step 5: deterministic shipment state engine (full spec: `docs/design.md`).
+  - The original Step 0 table was not in the repo; it was recovered by the owner and is now
+    recorded verbatim in `docs/design.md` section 1 (authoritative) and in the test oracle
+    `StepZeroTable`. CANCELLED is a reserved terminal state with no event.
+  - Pure Java in `shipment.state`: `EventType` (12 types, pinned rank/tieBreak),
+    `ShipmentState`, `TransitionTable` (Step 0 table), `ShipmentStateMachine.derive`,
+    `EventTimestamp`, `EstimatedDelivery`. No Spring/JPA/HTTP/clock.
+  - V3 migration: shipments.state (NOT NULL, CHECK), state_since, expected_delivery_at,
+    ignored_event_count (NOT NULL, <= event_count). Precondition verified read-only: the
+    compose DB was still at V1 (no shipments table).
+  - Ingestion derives the projection in Java from all stored events under the shipment row
+    lock (replaces the V2 SQL aggregate); payload hashes are re-verified on load.
+  - Ingestion now rejects unsupported event types and invalid estimatedDeliveryAt (400).
+  - Tests: 166 total; every table cell (240 checks) vs the literal oracle, 24 derivation
+    scenarios, 8 seeded property tests (1000 seeds, differential vs a reference fold),
+    projection integration (12), concurrency incl. stale-projection check (6). Mutation
+    check: breaking one cell or the ETA freeze fails 8 tests.
+
 ## Next
-- Step 5: awaiting approval.
+- Step 6: awaiting approval.
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.
@@ -74,8 +92,16 @@
   FOR UPDATE semantics must be exact. Timestamps bound as OffsetDateTime UTC (`SqlTime`).
 - Lock order for ingestion: idempotency key, then shipments sorted by ref. Keep this order
   in any future writer to avoid deadlocks.
-- event_type is format-validated only (`[A-Z][A-Z0-9_]{0,49}`); the state-machine step
-  defines the allowed types and their rank/ordinal for the fold order.
+- Superseded in Step 5: event_type must be one of the 12 supported types (400 otherwise); the
+  DB keeps only the V2 format check so new types need no migration. Fold order "type ordinal"
+  is the explicit `EventType.tieBreak`, never `Enum.ordinal()`.
+- MANDATORY (R6): every event writer acquires the shipment row lock before inserting events,
+  then derives and writes the projection under that lock. No other code writes projections.
+- ETA (expected_delivery_at) is frozen immediately before the first terminal transition; the
+  terminal-entering event and any later event (incl. same-terminal) never change it.
+- Shipment state changes never resolve exception records (no auto-resolve).
+- Changing ranks/tie-breaks or the transition table re-derives history: treat as a versioned
+  change and recompute projections (replay step).
 - occurredAt: ISO-8601 with offset, max microsecond precision (timestamptz), 1970..9999.
   Different spellings of the same instant are semantic duplicates, but make a different
   request hash (idempotency compares the canonical request body).

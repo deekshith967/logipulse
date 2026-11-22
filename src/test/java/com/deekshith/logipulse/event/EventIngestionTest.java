@@ -208,8 +208,8 @@ class EventIngestionTest extends PostgresIntegrationTest {
 
 	@Test
 	void semanticDuplicatesAreDetectedAcrossDifferentIdempotencyKeys() throws Exception {
-		String original = event("SHP-DUP", "ARRIVED_AT_HUB", "2026-05-05T08:00:00Z", "HYD", "{\"hub\":\"HYD-1\",\"temp\":4.0}");
-		String sameMeaning = "{\"shipmentRef\":\"SHP-DUP\",\"occurredAt\":\"2026-05-05T13:30:00+05:30\",\"eventType\":\"ARRIVED_AT_HUB\","
+		String original = event("SHP-DUP", "ARRIVED_AT_FACILITY", "2026-05-05T08:00:00Z", "HYD", "{\"hub\":\"HYD-1\",\"temp\":4.0}");
+		String sameMeaning = "{\"shipmentRef\":\"SHP-DUP\",\"occurredAt\":\"2026-05-05T13:30:00+05:30\",\"eventType\":\"ARRIVED_AT_FACILITY\","
 				+ "\"location\":\"HYD\",\"payload\":{\"temp\":4,\"hub\":\"HYD-1\"}}";
 		String firstResponse = postEvents(keyA, "dup-1", body(original)).andReturn().getResponse().getContentAsString();
 		String firstEventId = JsonPath.read(firstResponse, "$.events[0].eventId");
@@ -243,10 +243,10 @@ class EventIngestionTest extends PostgresIntegrationTest {
 	@Test
 	void differentPayloadsAtTheSameTimeAndLocationAreDistinctEvents() throws Exception {
 		postEvents(keyA, "distinct-1", body(
-				event("SHP-SAME", "SCANNED", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"A\"}"),
-				event("SHP-SAME", "SCANNED", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"B\"}"),
-				event("SHP-SAME", "SCANNED", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"B\",\"extra\":null}"),
-				event("SHP-SAME", "SCANNED", "2026-05-05T08:00:00Z", null, "{\"scanner\":\"A\"}")))
+				event("SHP-SAME", "ARRIVED_AT_FACILITY", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"A\"}"),
+				event("SHP-SAME", "ARRIVED_AT_FACILITY", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"B\"}"),
+				event("SHP-SAME", "ARRIVED_AT_FACILITY", "2026-05-05T08:00:00Z", "BLR", "{\"scanner\":\"B\",\"extra\":null}"),
+				event("SHP-SAME", "ARRIVED_AT_FACILITY", "2026-05-05T08:00:00Z", null, "{\"scanner\":\"A\"}")))
 			.andExpect(jsonPath("$.created").value(4))
 			.andExpect(jsonPath("$.duplicates").value(0));
 
@@ -300,10 +300,10 @@ class EventIngestionTest extends PostgresIntegrationTest {
 
 	@Test
 	void numericFormattingDoesNotChangeTheStoredHash() throws Exception {
-		postEvents(keyA, "num-1", body(event("SHP-NUM", "WEIGHED", "2026-05-05T08:00:00Z", null, "{\"kg\":1}")));
-		postEvents(keyA, "num-2", body(event("SHP-NUM", "WEIGHED", "2026-05-05T08:00:00Z", null, "{\"kg\":1.0}")))
+		postEvents(keyA, "num-1", body(event("SHP-NUM", "IN_TRANSIT", "2026-05-05T08:00:00Z", null, "{\"kg\":1}")));
+		postEvents(keyA, "num-2", body(event("SHP-NUM", "IN_TRANSIT", "2026-05-05T08:00:00Z", null, "{\"kg\":1.0}")))
 			.andExpect(jsonPath("$.duplicates").value(1));
-		postEvents(keyA, "num-3", body(event("SHP-NUM", "WEIGHED", "2026-05-05T08:00:00Z", null, "{\"kg\":1.000000000000000000001}")))
+		postEvents(keyA, "num-3", body(event("SHP-NUM", "IN_TRANSIT", "2026-05-05T08:00:00Z", null, "{\"kg\":1.000000000000000000001}")))
 			.andExpect(jsonPath("$.created").value(1));
 		assertThat(count("select count(*) from events where tenant_id = ? and shipment_ref = 'SHP-NUM'", tenantA)).isEqualTo(2);
 	}

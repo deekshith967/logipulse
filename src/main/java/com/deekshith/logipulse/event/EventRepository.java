@@ -2,7 +2,11 @@ package com.deekshith.logipulse.event;
 
 import static com.deekshith.logipulse.common.SqlTime.utc;
 
+import com.deekshith.logipulse.shipment.state.RecordedEvent;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -41,6 +45,31 @@ class EventRepository {
 			.param("payload", event.canonicalPayload())
 			.param("hash", event.payloadSha256())
 			.update() == 1;
+	}
+
+	/**
+	 * Every stored event of the shipment, as input for the state machine. No ORDER BY: ordering is
+	 * decided in Java (database collation and jsonb text formatting must not influence it). Each payload
+	 * is re-canonicalized and checked against its stored hash; a mismatch is an integrity error.
+	 * Call only while holding the shipment row lock, so the set cannot change underneath.
+	 */
+	List<RecordedEvent> loadForShipment(UUID tenantId, UUID shipmentId) {
+		return jdbc.sql("""
+				select id, event_type, occurred_at, location, payload::text as payload, payload_sha256
+				  from events
+				 where tenant_id = :tenantId and shipment_id = :shipmentId
+				""")
+			.param("tenantId", tenantId)
+			.param("shipmentId", shipmentId)
+			.query((rs, n) -> {
+				String canonical = CanonicalJson.canonicalize(rs.getString("payload"));
+				if (!Arrays.equals(CanonicalJson.sha256(canonical), rs.getBytes("payload_sha256"))) {
+					throw new StoredEventIntegrityException("Stored payload does not match payload_sha256 for event " + rs.getObject("id"));
+				}
+				return new RecordedEvent(rs.getString("event_type"), rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
+						rs.getString("location"), canonical);
+			})
+			.list();
 	}
 
 	/** The id of the stored event with this natural key (used when an insert was a duplicate). */

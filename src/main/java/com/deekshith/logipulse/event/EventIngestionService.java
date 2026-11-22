@@ -3,6 +3,9 @@ package com.deekshith.logipulse.event;
 import com.deekshith.logipulse.idempotency.IdempotencyRepository;
 import com.deekshith.logipulse.idempotency.IdempotencyRepository.StoredResponse;
 import com.deekshith.logipulse.shipment.ShipmentRepository;
+import com.deekshith.logipulse.shipment.state.RecordedEvent;
+import com.deekshith.logipulse.shipment.state.ShipmentProjection;
+import com.deekshith.logipulse.shipment.state.ShipmentStateMachine;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,7 +33,9 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code SELECT ... FOR UPDATE}.</li>
  * <li>Insert each event with {@code ON CONFLICT ON CONSTRAINT uq_events_natural DO NOTHING};
  * semantic duplicates are reported, never stored twice.</li>
- * <li>After the whole batch: recompute the projection of each shipment that received a new event.</li>
+ * <li>After the whole batch, for each shipment that received a new event and while still holding its
+ * row lock: load all of its stored events and derive the projection with the pure
+ * {@link ShipmentStateMachine} (state, state_since, expected_delivery_at, counts, first/last).</li>
  * <li>Store the response on the idempotency record.</li>
  * </ol>
  * Any failure rolls back all of it, including the claim, so the key can be retried.
@@ -124,8 +129,14 @@ public class EventIngestionService {
 			results.add(new EventResult(index++, status, eventId, shipmentId, event.shipmentRef(), event.payloadSha256Hex()));
 		}
 
+		// Still holding every shipment's row lock: derive from the complete stored event set.
 		for (UUID shipmentId : changedShipments) {
-			shipments.recomputeProjection(tenantId, shipmentId, receivedAt);
+			List<RecordedEvent> stored = events.loadForShipment(tenantId, shipmentId);
+			ShipmentProjection projection = ShipmentStateMachine.derive(stored);
+			if (projection.eventCount() != stored.size()) {
+				throw new IllegalStateException("Stored events of shipment " + shipmentId + " contain semantic duplicates");
+			}
+			shipments.writeProjection(tenantId, shipmentId, projection, receivedAt);
 		}
 
 		String body = jsonMapper.writeValueAsString(new IngestionResponse(receivedAt, created,

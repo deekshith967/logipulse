@@ -114,7 +114,7 @@ class EventStorageIntegrityTest extends PostgresIntegrationTest {
 	void failureMidBatchRollsBackEverythingAndTheKeyCanBeRetried() {
 		String good = EventIngestionTest.event("SHP-RB-NEW", "PICKED_UP", "2026-07-01T08:00:00Z", null, "{\"a\":1}");
 		// The test-only trigger (db/testmigration) makes this insert fail inside the transaction.
-		String failing = EventIngestionTest.event("SHP-RB-NEW", "SCANNED", "2026-07-01T09:00:00Z", null, "{\"__test_fail_insert\":true}");
+		String failing = EventIngestionTest.event("SHP-RB-NEW", "IN_TRANSIT", "2026-07-01T09:00:00Z", null, "{\"__test_fail_insert\":true}");
 
 		assertThatThrownBy(() -> ingestion.ingest(tenantA, "rollback-key", request(good, failing)))
 			.isInstanceOf(DataAccessException.class)
@@ -134,8 +134,8 @@ class EventStorageIntegrityTest extends PostgresIntegrationTest {
 	@Test
 	void storedPayloadHashesMatchCanonicalPayloadsForEveryRow() {
 		ingestion.ingest(tenantA, "hash-scan", request(
-				EventIngestionTest.event("SHP-HASH", "A", "2026-07-01T08:00:00Z", null, "{\"z\":[3,1],\"a\":{\"y\":null,\"x\":1.50}}"),
-				EventIngestionTest.event("SHP-HASH", "B", "2026-07-01T08:00:00Z", "L", "{\"s\":\"caf\\u00e9 \\\"q\\\"\",\"big\":123456789012345678901234567890.10}")));
+				EventIngestionTest.event("SHP-HASH", "PICKED_UP", "2026-07-01T08:00:00Z", null, "{\"z\":[3,1],\"a\":{\"y\":null,\"x\":1.50}}"),
+				EventIngestionTest.event("SHP-HASH", "IN_TRANSIT", "2026-07-01T08:00:00Z", "L", "{\"s\":\"caf\\u00e9 \\\"q\\\"\",\"big\":123456789012345678901234567890.10}")));
 
 		jdbc.sql("select payload::text as payload, payload_sha256 from events where tenant_id = :t")
 			.param("t", tenantA)

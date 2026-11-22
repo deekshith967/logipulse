@@ -1,8 +1,9 @@
 package com.deekshith.logipulse.event;
 
-import java.time.DateTimeException;
+import com.deekshith.logipulse.shipment.state.EstimatedDelivery;
+import com.deekshith.logipulse.shipment.state.EventTimestamp;
+import com.deekshith.logipulse.shipment.state.EventType;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -16,10 +17,13 @@ import tools.jackson.databind.JsonNode;
  * Body: {@code {"events": [ {shipmentRef, eventType, occurredAt, location?, payload?}, ... ]}}
  * <ul>
  * <li>Unknown fields are rejected (a client-supplied tenant id is an error, never a hint).</li>
- * <li>{@code occurredAt}: ISO-8601 with offset, at most microsecond precision (what timestamptz
- * stores; finer precision would make distinct values collide in the database).</li>
+ * <li>{@code eventType}: one of the supported {@link EventType}s; anything else is rejected.</li>
+ * <li>{@code occurredAt}: per {@link EventTimestamp}: ISO-8601 with offset, at most microsecond
+ * precision (what timestamptz stores; finer precision would make distinct values collide).</li>
  * <li>{@code location}: optional; absent and {@code null} are the same.</li>
- * <li>{@code payload}: optional JSON object; absent and {@code null} mean {@code {}}.</li>
+ * <li>{@code payload}: optional JSON object; absent and {@code null} mean {@code {}}. If it has a
+ * top-level {@code estimatedDeliveryAt}, that must be null or a valid {@link EventTimestamp}, on
+ * every event type (one invalid value rejects the whole batch).</li>
  * </ul>
  * {@code requestSha256} is SHA-256 of the canonical JSON of the whole body, so formatting, key order
  * and numeric spelling do not make two requests different for idempotency purposes.
@@ -35,10 +39,6 @@ public record IngestRequest(List<NewEvent> events, byte[] requestSha256) {
 	private static final Set<String> EVENT_FIELDS = Set.of("shipmentRef", "eventType", "occurredAt", "location", "payload");
 
 	private static final Pattern EVENT_TYPE = Pattern.compile("[A-Z][A-Z0-9_]{0,49}");
-
-	private static final Instant MIN_OCCURRED_AT = Instant.parse("1970-01-01T00:00:00Z");
-
-	private static final Instant MAX_OCCURRED_AT = Instant.parse("9999-12-31T23:59:59.999999Z");
 
 	public IngestRequest {
 		events = List.copyOf(events);
@@ -113,6 +113,10 @@ public record IngestRequest(List<NewEvent> events, byte[] requestSha256) {
 		if (!EVENT_TYPE.matcher(eventType).matches()) {
 			throw new InvalidRequestException(path + ".eventType must match [A-Z][A-Z0-9_]{0,49}");
 		}
+		if (EventType.of(eventType).isEmpty()) {
+			throw new InvalidRequestException(path + ".eventType '" + eventType + "' is not supported; supported types: "
+					+ String.join(", ", EventType.names()));
+		}
 
 		Instant occurredAt = parseOccurredAt(requiredString(event, "occurredAt", path), path);
 
@@ -131,6 +135,10 @@ public record IngestRequest(List<NewEvent> events, byte[] requestSha256) {
 			throw new InvalidRequestException(path + ".payload must be a JSON object");
 		}
 		else {
+			if (EstimatedDelivery.read(payload).kind() == EstimatedDelivery.Kind.INVALID) {
+				throw new InvalidRequestException(path + ".payload." + EstimatedDelivery.FIELD
+						+ " must be null or an ISO-8601 timestamp with offset and at most microsecond precision, e.g. 2026-01-01T10:15:30Z");
+			}
 			try {
 				canonicalPayload = CanonicalJson.canonicalize(payload);
 			}
@@ -146,20 +154,16 @@ public record IngestRequest(List<NewEvent> events, byte[] requestSha256) {
 	}
 
 	private static Instant parseOccurredAt(String text, String path) {
-		Instant instant;
 		try {
-			instant = OffsetDateTime.parse(text).toInstant();
+			return EventTimestamp.parse(text);
 		}
-		catch (DateTimeException e) {
-			throw new InvalidRequestException(path + ".occurredAt must be an ISO-8601 timestamp with offset, e.g. 2026-01-01T10:15:30Z");
+		catch (EventTimestamp.InvalidTimestampException e) {
+			throw new InvalidRequestException(switch (e.problem()) {
+				case FORMAT -> path + ".occurredAt must be an ISO-8601 timestamp with offset, e.g. 2026-01-01T10:15:30Z";
+				case PRECISION -> path + ".occurredAt supports at most microsecond precision";
+				case RANGE -> path + ".occurredAt is out of range";
+			});
 		}
-		if (instant.getNano() % 1_000 != 0) {
-			throw new InvalidRequestException(path + ".occurredAt supports at most microsecond precision");
-		}
-		if (instant.isBefore(MIN_OCCURRED_AT) || instant.isAfter(MAX_OCCURRED_AT)) {
-			throw new InvalidRequestException(path + ".occurredAt is out of range");
-		}
-		return instant;
 	}
 
 	private static String requiredString(JsonNode node, String field, String path) {

@@ -31,7 +31,7 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 		MigrationInfo[] applied = flyway.info().applied();
 		assertThat(applied).isNotEmpty().allSatisfy(m -> assertThat(m.getState()).isEqualTo(MigrationState.SUCCESS));
 		assertThat(flyway.info().pending()).isEmpty();
-		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
+		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("3");
 	}
 
 	@Test
@@ -40,9 +40,9 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 			.sql("select version, description, success from flyway_schema_history where version is not null order by installed_rank")
 			.query()
 			.listOfRows();
-		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2");
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2", "3");
 		assertThat(rows).extracting(r -> r.get("description"))
-			.containsExactly("tenants and api keys", "shipments events idempotency");
+			.containsExactly("tenants and api keys", "shipments events idempotency", "shipment state projection");
 		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isEqualTo(true));
 	}
 
@@ -71,6 +71,24 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 			.query(Integer.class)
 			.single();
 		assertThat(defaults).as("no DB defaults: ids and timestamps come from the application").isZero();
+	}
+
+	@Test
+	void v3StateProjectionColumnsAndConstraintsExist() {
+		List<Map<String, Object>> columns = jdbc.sql("""
+				select column_name, is_nullable from information_schema.columns
+				 where table_schema = 'public' and table_name = 'shipments'
+				   and column_name in ('state', 'state_since', 'expected_delivery_at', 'ignored_event_count')
+				 order by column_name
+				""").query().listOfRows();
+		assertThat(columns).extracting(c -> c.get("column_name") + ":" + c.get("is_nullable"))
+			.containsExactly("expected_delivery_at:YES", "ignored_event_count:NO", "state:NO", "state_since:YES");
+
+		List<String> constraints = jdbc
+			.sql("select conname from pg_constraint where conrelid = 'shipments'::regclass order by 1")
+			.query(String.class)
+			.list();
+		assertThat(constraints).contains("ck_shipments_state", "ck_shipments_state_since", "ck_shipments_ignored_count");
 	}
 
 	@Test

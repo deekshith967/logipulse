@@ -138,7 +138,7 @@ class EventIngestionConcurrencyTest extends PostgresIntegrationTest {
 	void simultaneousFirstEventsForTheSameShipmentCreateItOnce() throws Exception {
 		List<Callable<Object>> tasks = new ArrayList<>();
 		for (int i = 0; i < THREADS; i++) {
-			IngestRequest req = request(event("SHP-FIRST", "SCANNED", "2026-06-01T08:00:0" + i + "Z", null));
+			IngestRequest req = request(event("SHP-FIRST", "IN_TRANSIT", "2026-06-01T08:00:0" + i + "Z", null));
 			String key = "first-" + i;
 			tasks.add(() -> ingestion.ingest(tenant, key, req));
 		}
@@ -180,8 +180,8 @@ class EventIngestionConcurrencyTest extends PostgresIntegrationTest {
 		for (int i = 0; i < THREADS; i++) {
 			String ts = "2026-06-01T08:00:0" + i + "Z";
 			IngestRequest req = i % 2 == 0
-					? request(event("SHP-ORDER-A", "SCANNED", ts, null), event("SHP-ORDER-B", "SCANNED", ts, null))
-					: request(event("SHP-ORDER-B", "SCANNED", ts, null), event("SHP-ORDER-A", "SCANNED", ts, null));
+					? request(event("SHP-ORDER-A", "IN_TRANSIT", ts, null), event("SHP-ORDER-B", "IN_TRANSIT", ts, null))
+					: request(event("SHP-ORDER-B", "IN_TRANSIT", ts, null), event("SHP-ORDER-A", "IN_TRANSIT", ts, null));
 			String key = "order-" + i;
 			tasks.add(() -> ingestion.ingest(tenant, key, req));
 		}
@@ -191,6 +191,61 @@ class EventIngestionConcurrencyTest extends PostgresIntegrationTest {
 		assertThat(results).allSatisfy(r -> assertThat(r).isInstanceOf(Outcome.class));
 		assertThat(count("select count(*) from shipments where tenant_id = :t")).isEqualTo(2);
 		assertThat(count("select sum(event_count)::int from shipments where tenant_id = :t")).isEqualTo(2 * THREADS);
+		StoredProjection.assertConsistent(jdbc, tenant, "SHP-ORDER-A");
+		StoredProjection.assertConsistent(jdbc, tenant, "SHP-ORDER-B");
+	}
+
+	static final String[] LIFECYCLE = { "LABEL_CREATED", "PICKED_UP", "ARRIVED_AT_FACILITY", "DEPARTED_FACILITY", "IN_TRANSIT",
+			"OUT_FOR_DELIVERY", "DELIVERY_ATTEMPTED", "EXCEPTION", "RETURN_INITIATED", "DELIVERED", "RETURNED", "ETA_UPDATED" };
+
+	/**
+	 * I6 under real concurrency: parallel batches with mixed lifecycle events (including overlapping
+	 * identical events and ETAs) hit the same two shipments. Afterwards each stored projection must
+	 * equal both a fresh derivation from the stored events and a derivation of everything submitted,
+	 * so no interleaving can leave a stale projection.
+	 */
+	@Test
+	void concurrentMixedBatchesNeverLeaveAStaleProjection() throws Exception {
+		for (int round = 0; round < 3; round++) {
+			java.util.Random r = new java.util.Random(4242 + round);
+			String[] refs = { "SHP-MIX-" + round + "-A", "SHP-MIX-" + round + "-B" };
+			List<String> shared = new ArrayList<>();
+			for (int i = 0; i < 3; i++) {
+				shared.add(event(refs[r.nextInt(2)], LIFECYCLE[r.nextInt(LIFECYCLE.length)], "2026-06-02T0" + r.nextInt(6) + ":00:00Z", null));
+			}
+			List<Callable<Object>> tasks = new ArrayList<>();
+			List<NewEvent> submitted = new java.util.concurrent.CopyOnWriteArrayList<>();
+			for (int t = 0; t < THREADS; t++) {
+				List<String> events = new ArrayList<>(shared.subList(0, 1 + r.nextInt(shared.size())));
+				int extra = 1 + r.nextInt(4);
+				for (int i = 0; i < extra; i++) {
+					String payload = r.nextBoolean() ? null : "{\"estimatedDeliveryAt\":\"2026-06-0" + (3 + r.nextInt(5)) + "T10:00:00Z\"}";
+					events.add(event(refs[r.nextInt(2)], LIFECYCLE[r.nextInt(LIFECYCLE.length)],
+							"2026-06-02T0" + r.nextInt(6) + ":" + (10 + r.nextInt(50)) + ":00Z", payload));
+				}
+				IngestRequest req = request(events.toArray(String[]::new));
+				submitted.addAll(req.events());
+				String key = "mix-" + round + "-" + t;
+				tasks.add(() -> ingestion.ingest(tenant, key, req));
+			}
+
+			List<Object> results = runConcurrently(tasks);
+
+			assertThat(results).as("round %d", round).allSatisfy(o -> assertThat(o).isInstanceOf(Outcome.class));
+			for (String ref : refs) {
+				List<com.deekshith.logipulse.shipment.state.RecordedEvent> expectedSet = submitted.stream()
+					.filter(e -> e.shipmentRef().equals(ref))
+					.map(e -> new com.deekshith.logipulse.shipment.state.RecordedEvent(e.eventType(), e.occurredAt(), e.location(),
+							e.canonicalPayload()))
+					.toList();
+				if (expectedSet.isEmpty()) {
+					continue;
+				}
+				StoredProjection stored = StoredProjection.assertConsistent(jdbc, tenant, ref);
+				assertThat(stored).as("round %d %s: stored == derive(all submitted)", round, ref)
+					.isEqualTo(StoredProjection.of(com.deekshith.logipulse.shipment.state.ShipmentStateMachine.derive(expectedSet)));
+			}
+		}
 	}
 
 }

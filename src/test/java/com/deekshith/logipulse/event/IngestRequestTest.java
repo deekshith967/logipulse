@@ -35,7 +35,7 @@ class IngestRequestTest {
 
 	@Test
 	void offsetsAreNormalizedToInstants() {
-		NewEvent e = parse(event("\"shipmentRef\":\"S\",\"eventType\":\"X\",\"occurredAt\":\"2026-02-01T15:30:00.123456+05:30\"")).events().get(0);
+		NewEvent e = parse(event("\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T15:30:00.123456+05:30\"")).events().get(0);
 		assertThat(e.occurredAt()).isEqualTo(Instant.parse("2026-02-01T10:00:00.123456Z"));
 	}
 
@@ -66,17 +66,48 @@ class IngestRequestTest {
 		assertInvalid("{\"events\":[]}", "'events' must be a non-empty array");
 		assertInvalid("{\"events\":[{" + VALID + "}],\"tenantId\":\"x\"}", "Unknown field 'tenantId'");
 		assertInvalid(event(VALID + ",\"tenantId\":\"x\""), "Unknown field 'tenantId'");
-		assertInvalid(event("\"eventType\":\"X\",\"occurredAt\":\"2026-02-01T10:00:00Z\""), "shipmentRef is required");
-		assertInvalid(event("\"shipmentRef\":\" S \",\"eventType\":\"X\",\"occurredAt\":\"2026-02-01T10:00:00Z\""), "shipmentRef must be");
+		assertInvalid(event("\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T10:00:00Z\""), "shipmentRef is required");
+		assertInvalid(event("\"shipmentRef\":\" S \",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T10:00:00Z\""), "shipmentRef must be");
 		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"picked_up\",\"occurredAt\":\"2026-02-01T10:00:00Z\""), "eventType must match");
-		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"X\",\"occurredAt\":\"2026-02-01 10:00\""), "occurredAt must be");
-		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"X\",\"occurredAt\":\"2026-02-01T10:00:00\""), "occurredAt must be");
-		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"X\",\"occurredAt\":\"2026-02-01T10:00:00.1234567Z\""), "microsecond");
-		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"X\",\"occurredAt\":\"1969-12-31T23:59:59Z\""), "out of range");
+		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01 10:00\""), "occurredAt must be");
+		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T10:00:00\""), "occurredAt must be");
+		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T10:00:00.1234567Z\""), "microsecond");
+		assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"1969-12-31T23:59:59Z\""), "out of range");
 		assertInvalid(event(VALID + ",\"location\":\"  \""), "location must be");
 		assertInvalid(event(VALID + ",\"location\":5"), "location must be a string");
 		assertInvalid(event(VALID + ",\"payload\":[1]"), "payload must be a JSON object");
 		assertInvalid(event(VALID + ",\"payload\":{\"a\":1,\"a\":2}"), "Malformed JSON");
+	}
+
+	@Test
+	void unsupportedEventTypesAreRejected() {
+		for (String type : new String[] { "SCANNED", "CANCELLED", "DELIVRED", "ARRIVED_AT_HUB" }) {
+			assertInvalid(event("\"shipmentRef\":\"S\",\"eventType\":\"" + type + "\",\"occurredAt\":\"2026-02-01T10:00:00Z\""),
+					"eventType '" + type + "' is not supported");
+		}
+		for (com.deekshith.logipulse.shipment.state.EventType type : com.deekshith.logipulse.shipment.state.EventType.values()) {
+			assertThat(parse(event("\"shipmentRef\":\"S\",\"eventType\":\"" + type.name() + "\",\"occurredAt\":\"2026-02-01T10:00:00Z\""))
+				.events()).hasSize(1);
+		}
+	}
+
+	@Test
+	void estimatedDeliveryAtIsValidatedOnEveryEventType() {
+		for (com.deekshith.logipulse.shipment.state.EventType type : com.deekshith.logipulse.shipment.state.EventType.values()) {
+			String base = "\"shipmentRef\":\"S\",\"eventType\":\"" + type.name() + "\",\"occurredAt\":\"2026-02-01T10:00:00Z\"";
+			for (String bad : new String[] { "\"2026-05-10\"", "\"2026-05-10T10:00:00\"", "\"2026-05-10T10:00:00.1234567Z\"",
+					"\"1969-01-01T00:00:00Z\"", "1715335200", "true", "{}", "\"\"" }) {
+				assertInvalid(event(base + ",\"payload\":{\"estimatedDeliveryAt\":" + bad + "}"), "estimatedDeliveryAt must be");
+			}
+			assertThat(parse(event(base + ",\"payload\":{\"estimatedDeliveryAt\":\"2026-05-10T10:00:00+05:30\"}")).events()).hasSize(1);
+			assertThat(parse(event(base + ",\"payload\":{\"estimatedDeliveryAt\":null}")).events()).hasSize(1);
+		}
+		// One invalid value rejects the whole batch.
+		String good = "{\"shipmentRef\":\"S\",\"eventType\":\"PICKED_UP\",\"occurredAt\":\"2026-02-01T10:00:00Z\"}";
+		String bad = "{\"shipmentRef\":\"S\",\"eventType\":\"DELIVERED\",\"occurredAt\":\"2026-02-01T11:00:00Z\",\"payload\":{\"estimatedDeliveryAt\":\"2026-02-02\"}}";
+		assertInvalid("{\"events\":[" + good + "," + bad + "]}", "events[1].payload.estimatedDeliveryAt");
+		// Only the top-level field is the contract field.
+		assertThat(parse(event(VALID + ",\"payload\":{\"leg\":{\"estimatedDeliveryAt\":\"tomorrow\"}}")).events()).hasSize(1);
 	}
 
 	@Test
