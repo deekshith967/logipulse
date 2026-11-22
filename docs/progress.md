@@ -63,8 +63,19 @@
     projection integration (12), concurrency incl. stale-projection check (6). Mutation
     check: breaking one cell or the ETA freeze fails 8 tests.
 
+- Step 6: read API (spec and examples: `docs/design.md` section 8). No migration, no dependency.
+  - `GET /v1/shipments` (filters state, shipmentRef, created/updated ranges; page/size 20/100;
+    whitelisted sort + unique `shipment_ref COLLATE "C"` tie-breaker; unknown params 400),
+    `GET /v1/shipments/{ref}`, `GET /v1/shipments/{ref}/timeline` (fold order, verbatim
+    canonical payload, hash re-verified), `GET /v1/shipments/summary` (one GROUP BY, all states).
+  - Reads return the persisted projection; never re-derived. Other-tenant refs give the same 404.
+  - `GET /v1/exceptions` NOT implemented: no exception-record model exists. Proposed design in
+    design.md (exception_records table + idempotent worker, explicit resolution only).
+  - Tests: 187 total; `ShipmentReadApiTest` (21). Mutation check: removing the tenant predicate
+    from the read queries fails 14 of them.
+
 ## Next
-- Step 6: awaiting approval.
+- Step 7: awaiting approval (exception worker + records, per design.md section 8 proposal).
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.

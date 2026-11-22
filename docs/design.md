@@ -127,7 +127,99 @@ its events, derive, write every projection column (`updated_at` from the injecte
 writers queue on the row lock; under READ COMMITTED each statement sees the previous writer's committed
 events, so the projection can never be stale. All-duplicate batches skip the recompute (unchanged set).
 
-## 8. Verified properties (seeded tests, 1000 seeds)
+## 8. Read API (Step 6)
+
+All routes are under `/v1/*`, so the API-key filter applies (`X-API-Key`; missing, unknown or revoked
+keys get the identical 401). The tenant always comes from `TenantContext`; no route accepts a tenant id.
+Every SQL statement has `tenant_id = :tenantId`, including the pagination count. Reads return the
+**persisted projection**; nothing is re-derived on read. A shipment of another tenant returns exactly
+the same 404 as a ref that does not exist. Errors are `application/problem+json`.
+
+### `GET /v1/shipments`
+
+| Parameter | Meaning |
+|---|---|
+| `state` | Exact shipment state (`PENDING` ... `CANCELLED`). |
+| `shipmentRef` | Exact, case-sensitive ref. |
+| `createdFrom` / `createdTo`, `updatedFrom` / `updatedTo` | ISO-8601 with offset; half-open `[from, to)`; `from > to` is 400. |
+| `sort` | `field` or `field,asc|desc`; fields `createdAt` (default `createdAt,desc`), `updatedAt`, `stateSince`, `lastOccurredAt`, `expectedDeliveryAt`, `shipmentRef`. |
+| `page` / `size` | 0-based page (default 0); size 1-100 (default 20). A page past the end is 200 with empty `content`. |
+
+Ordering is always completed by `shipment_ref COLLATE "C" asc` (unique per tenant, byte order
+independent of database locale), so pages never overlap or skip rows. Nullable sort fields sort
+`NULLS LAST` in both directions. Unknown or repeated parameters (including `tenantId`) are 400, so a
+typo never silently widens a result.
+
+```json
+{"content":[{"shipmentId":"…","shipmentRef":"S-002","state":"DELIVERED","stateSince":"2026-09-02T07:00:00Z",
+  "expectedDeliveryAt":"2026-09-02T18:00:00Z","firstOccurredAt":"2026-09-02T06:00:00Z",
+  "lastOccurredAt":"2026-09-02T07:00:00Z","eventCount":2,"ignoredEventCount":0,
+  "createdAt":"2026-09-02T08:00:00Z","updatedAt":"2026-09-02T08:00:00Z"}],
+ "page":0,"size":20,"totalElements":1,"totalPages":1,"sort":"createdAt,desc"}
+```
+
+### `GET /v1/shipments/{shipmentRef}`
+
+One shipment (same fields as a `content` item). No query parameters. 404 `Shipment not found.` for
+unknown and other-tenant refs alike.
+
+### `GET /v1/shipments/{shipmentRef}/timeline`
+
+The shipment's immutable events in the fold order of section 3 (sorted in Java with
+`RecordedEvent.FOLD_ORDER`; `received_at` and the id are returned but never used for ordering).
+`payload` is the stored canonical JSON emitted verbatim, so it hashes to `payloadSha256`; payloads are
+re-verified on read and a mismatch fails the request (`StoredEventIntegrityException`).
+
+```json
+{"shipmentId":"…","shipmentRef":"TL","eventCount":2,"events":[
+  {"eventId":"…","eventType":"PICKED_UP","occurredAt":"2026-09-05T08:00:00Z","location":null,
+   "payload":{"a":[2,1],"n":1.5,"z":1},"payloadSha256":"…","receivedAt":"2026-09-06T01:00:00Z"},
+  {"eventId":"…","eventType":"DELIVERED","occurredAt":"2026-09-05T12:00:00Z","location":null,
+   "payload":{},"payloadSha256":"…","receivedAt":"2026-09-06T00:00:00Z"}]}
+```
+
+### `GET /v1/shipments/summary`
+
+One grouped query (`GROUP BY state`) in PostgreSQL; every state is present, 0 if none.
+
+```json
+{"totalShipments":5,"byState":{"PENDING":1,"LABEL_CREATED":1,"IN_TRANSIT":1,"OUT_FOR_DELIVERY":0,
+  "DELIVERY_FAILED":0,"EXCEPTION":0,"RETURNING":0,"DELIVERED":2,"RETURNED":0,"CANCELLED":0},
+ "withExpectedDelivery":2,"withIgnoredEvents":1}
+```
+
+### Routing notes
+
+- The literal `/v1/shipments/summary` wins over `/{shipmentRef}`. A shipment whose ref is literally
+  `summary` is reachable via `?shipmentRef=summary` and `/v1/shipments/summary/timeline`.
+- Refs containing `/` cannot be a path segment (servlet containers reject encoded slashes); use
+  `?shipmentRef=`. Other characters work URL-encoded.
+
+### Query strategy
+
+Listing: one `count(*)` plus one page query, both with the same tenant-scoped WHERE (skipped page query
+when empty or past the end). Detail: one query. Timeline: two queries (shipment, its events). Summary:
+one grouped query. No N+1. SQL is built only from constant fragments; all inputs are bound. No new
+index: the unique `(tenant_id, shipment_ref)` index serves ref lookups and the existing
+`(tenant_id, shipment_id, occurred_at)` index serves timelines. A `(tenant_id, state, created_at)` index
+(V4) is the first candidate once per-tenant shipment counts make filtered listings slow.
+
+### `GET /v1/exceptions`: not implemented (missing dependency)
+
+There is no exception-record model: no table, no worker. Shipment anomaly counts and the `EXCEPTION`
+state are not exception records, so serving them under this route would be misleading. The route
+returns 404. Proposed minimal design for the exception-worker step (needs approval):
+
+- Table `exception_records` (V4): `id`, `tenant_id`, `shipment_id` + `shipment_ref` (composite FK like
+  events), `rule` (e.g. `SHIPMENT_IN_EXCEPTION`, `ETA_PASSED`, `INVALID_EVENT`), `detection_key`
+  (deterministic, e.g. the triggering event's natural key), `status` (`OPEN`/`RESOLVED`), `opened_at`,
+  `resolved_at`, `resolved_by`; unique `(tenant_id, shipment_id, rule, detection_key)` so the worker is
+  idempotent; no DB defaults (Clock).
+- Worker evaluates rules from the persisted projection and the derived anomalies; it only opens
+  records. Resolution is explicit (no auto-resolve, per progress.md).
+- Then `GET /v1/exceptions?status=OPEN` with the same tenant scoping and pagination as listings.
+
+## 9. Verified properties (seeded tests, 1000 seeds)
 
 | # | Property |
 |---|---|
