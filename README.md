@@ -35,7 +35,7 @@ LogiPulse treats the event log as the source of truth:
 - **Exception management**: STALLED, LATE and ANOMALY detection by a concurrent-safe worker
   (`FOR UPDATE SKIP LOCKED`), one record per episode, explicit acknowledge / resolve lifecycle, never
   auto-resolved.
-- **Quality**: 298 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
+- **Quality**: 304 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
   tests, concurrency tests and mutation checks; GitHub Actions CI.
 
 ## Architecture
@@ -90,7 +90,7 @@ Full specification: [docs/design.md](docs/design.md). Decisions and history: [do
 ## Technology stack
 
 Java 17 · Spring Boot 4.0.10 (Spring MVC, JDBC/JPA) · Hibernate 7.2 · Jackson 3 · PostgreSQL 17 ·
-Flyway 11 · Testcontainers 2 · JUnit 5 / AssertJ · Maven (wrapper) · Docker Compose (local database) ·
+Flyway 11 · Testcontainers 2 · JUnit 6 / AssertJ · Maven (wrapper) · Docker Compose (local database) ·
 GitHub Actions. No Spring Security, message broker or cache.
 
 ## Getting started
@@ -206,8 +206,10 @@ curl -X POST http://localhost:8080/v1/events \
            {"index":1,"status":"CREATED","eventId":"…","shipmentId":"…","shipmentRef":"SHP-100","payloadSha256":"…"}]}
 ```
 
-Repeating the same request with the same `Idempotency-Key` returns the original response with
-`Idempotent-Replayed: true`; a different body with that key returns 409. Supported event types:
+Repeating the same request with the same `Idempotency-Key` returns the original status and a
+semantically identical JSON body (same fields and values, including the original `receivedAt`) with
+`Idempotent-Replayed: true`. The body is stored as `jsonb`, so key order and whitespace may differ from
+the first response's bytes. A different body with that key returns 409. Supported event types:
 `ETA_UPDATED`, `LABEL_CREATED`, `PICKED_UP`, `ARRIVED_AT_FACILITY`, `DEPARTED_FACILITY`, `IN_TRANSIT`,
 `OUT_FOR_DELIVERY`, `DELIVERY_ATTEMPTED`, `EXCEPTION`, `RETURN_INITIATED`, `DELIVERED`, `RETURNED`.
 `occurredAt` (and `payload.estimatedDeliveryAt`) must be ISO-8601 **with an offset**, at most microsecond

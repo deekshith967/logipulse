@@ -170,6 +170,37 @@ class EventIngestionTest extends PostgresIntegrationTest {
 		assertThat(count("select count(*) from idempotency_keys where tenant_id = ?", tenantA)).isZero();
 	}
 
+	/** A valid request padded with insignificant JSON whitespace to exactly {@code size} bytes. */
+	static String paddedTo(String json, int size) {
+		return json + " ".repeat(size - json.length());
+	}
+
+	@Test
+	void bodyOfExactlyTheLimitIsAccepted() throws Exception {
+		String json = paddedTo(body(event("SHP-LIMIT", "PICKED_UP", "2026-05-05T08:00:00Z", null, null)),
+				EventController.MAX_BODY_BYTES);
+
+		postEvents(keyA, "limit-ok", json).andExpect(status().isOk()).andExpect(jsonPath("$.created").value(1));
+		assertThat(count("select count(*) from shipments where tenant_id = ? and shipment_ref = 'SHP-LIMIT'", tenantA)).isOne();
+	}
+
+	@Test
+	void bodyOneByteOverTheLimitIsRejectedWithoutSideEffects() throws Exception {
+		String json = paddedTo(body(event("SHP-OVER", "PICKED_UP", "2026-05-05T08:00:00Z", null, null)),
+				EventController.MAX_BODY_BYTES + 1);
+
+		postEvents(keyA, "limit-over", json).andExpect(status().isContentTooLarge());
+		assertThat(count("select count(*) from shipments where shipment_ref = 'SHP-OVER'")).isZero();
+		assertThat(count("select count(*) from idempotency_keys where tenant_id = ?", tenantA)).isZero();
+	}
+
+	@Test
+	void emptyBodyIsRejected() throws Exception {
+		postEvents(keyA, "empty-1", "").andExpect(status().isBadRequest())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+		assertThat(count("select count(*) from idempotency_keys where tenant_id = ?", tenantA)).isZero();
+	}
+
 	@Test
 	void repeatedIdenticalRequestReturnsTheOriginalResultWithoutNewRows() throws Exception {
 		String json = body(event("SHP-REPLAY", "PICKED_UP", "2026-05-05T08:00:00Z", "BLR", "{\"a\":1}"));
