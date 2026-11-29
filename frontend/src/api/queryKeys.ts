@@ -17,5 +17,6 @@ export const queryKeys = {
   exceptions: {
     all: ['exceptions'] as const,
     list: (query: ExceptionListQuery) => ['exceptions', 'list', query] as const,
+    detail: (id: string) => ['exceptions', 'detail', id] as const,
   },
 };

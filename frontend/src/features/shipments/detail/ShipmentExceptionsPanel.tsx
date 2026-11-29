@@ -58,8 +58,8 @@ export function ShipmentExceptionsPanel({ shipmentRef }: { shipmentRef: string }
                 <td className="px-4 py-3 text-slate-700"><DateTime value={record.conditionClearedAt} /></td>
                 <td className="px-4 py-3 text-slate-700"><DateTime value={record.resolvedAt} /></td>
                 <td className="px-4 py-3 text-right">
-                  <Link to={`/exceptions/${record.id}`} className="font-medium text-blue-700 hover:underline">
-                    View<span className="sr-only"> {record.type.toLowerCase()} exception</span>
+                  <Link to={`/exceptions/${encodeURIComponent(record.id)}`} aria-label={`View ${record.type.toLowerCase()} exception`} className="font-medium text-blue-700 hover:underline">
+                    View
                   </Link>
                 </td>
               </tr>

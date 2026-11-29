@@ -19,6 +19,8 @@ function tenantOk() {
       createdAt: '2026-09-01T09:05:00Z', updatedAt: '2026-09-01T10:05:00Z',
     })),
     http.get(apiUrl('/v1/shipments/:ref/timeline'), ({ params }) => HttpResponse.json({ shipmentId: 's-1', shipmentRef: params.ref, eventCount: 0, events: [] })),
+    // The exceptions page (F6) loads its list as soon as it opens.
+    http.get(apiUrl('/v1/exceptions'), () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
   );
 }
 

@@ -3,9 +3,9 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F5**. API client and key handling, API configuration page, application shell, the shipments list
-> (filters, sorting, paging) and **shipment details** (facts, event timeline, time travel, the shipment's
-> exceptions). Overview, exceptions and analytics are placeholders until F6-F8 (see `docs/progress.md`).
+> Status: **F6**. API client and key handling, API configuration page, application shell, the shipments list,
+> shipment details (timeline, time travel) and **exception management** (status tabs, filters, detail drawer,
+> acknowledge, resolve). Overview and analytics are placeholders until F7-F8 (see `docs/progress.md`).
 
 ## Structure
 
@@ -17,10 +17,11 @@ src/
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              ui/ (Button, Card, Alert, Badge, DateTime, JsonView, PageHeader, Pagination, States, Tabs)
+              ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView, PageHeader, Pagination, States, Tabs)
   features/   shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
               detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
-              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F6-F8)
+              exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
+              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F7-F8)
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -45,7 +46,8 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/overview` | Overview (F7) | yes |
 | `/shipments` | Shipments list. Query: `state`, `shipmentRef`, `createdFrom`, `createdTo`, `updatedFrom`, `updatedTo`, `sort`, `page` (1-based), `size` | yes |
 | `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant) | yes |
-| `/exceptions`, `/exceptions/:exceptionId` | Exceptions (F6) | yes |
+| `/exceptions` | Exceptions. Query: `status` (`ACTIVE` default, `OPEN`, `ACKNOWLEDGED`, `RESOLVED`, `ALL`), `type`, `shipmentRef`, `page`, `size` | yes |
+| `/exceptions/:exceptionId` | The same list with one record open in a drawer (acknowledge, resolve) | yes |
 | `/analytics` | Analytics (F8) | yes |
 | `/settings/connection` | API configuration | no |
 | anything else | Page not found | no |

@@ -1,10 +1,11 @@
 import { Navigate, type RouteObject } from 'react-router';
 import { RequireApiKey } from '../auth/RequireApiKey.tsx';
 import { AppShell } from '../components/layout/AppShell.tsx';
+import { ExceptionDetailDrawer } from '../features/exceptions/ExceptionDetailDrawer.tsx';
+import { ExceptionsPage } from '../features/exceptions/ExceptionsPage.tsx';
 import { NotFoundPage } from '../features/NotFoundPage.tsx';
 import {
   AnalyticsPlaceholder,
-  ExceptionsPlaceholder,
   OverviewPlaceholder,
 } from '../features/placeholders/pages.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
@@ -27,8 +28,11 @@ export const appRoutes: RouteObject[] = [
           { path: 'overview', element: <OverviewPlaceholder /> },
           { path: 'shipments', element: <ShipmentsPage /> },
           { path: 'shipments/:shipmentRef', element: <ShipmentDetailPage /> },
-          { path: 'exceptions', element: <ExceptionsPlaceholder /> },
-          { path: 'exceptions/:exceptionId', element: <ExceptionsPlaceholder /> },
+          {
+            path: 'exceptions',
+            element: <ExceptionsPage />,
+            children: [{ path: ':exceptionId', element: <ExceptionDetailDrawer /> }],
+          },
           { path: 'analytics', element: <AnalyticsPlaceholder /> },
         ],
       },

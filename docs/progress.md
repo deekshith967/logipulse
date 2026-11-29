@@ -217,6 +217,19 @@
   detail, timeline (payload object), time travel with millisecond `Z` and `+05:30` instants, the `/` and
   `summary` lookups and the exceptions filter all behave as the frontend expects.
 
+- F6: exception management (`/exceptions`). Status tabs (Active default, Open, Acknowledged, Resolved,
+  All), type filter and exact shipment filter, paging, all in the URL and sanitised like the shipments list;
+  a one-line reason per record from its type-specific details. Records open in a drawer at
+  `/exceptions/:id` over the same list (Escape or close returns to the filtered list): lifecycle with the
+  acting key prefixes, condition-cleared hint (records are never auto-resolved), labelled detection details
+  plus raw JSON. Acknowledge (OPEN only) and Resolve (note required, 1-1000 non-blank characters, sent
+  trimmed); the updated record shows at once and every exception list refreshes; a 409 shows the backend's
+  message and reloads the record. "View" links carry an explicit aria-label (screen-reader names otherwise
+  lost the space before visually hidden text). Tests: 76 (+12). Mutation check: dropping the blank-note
+  check fails a test. End-to-end against the real backend: the worker opened an ANOMALY record; list,
+  detail, acknowledge (twice), blank-note 400, resolve, repeated resolve 409 and acknowledge-after-resolve
+  409 all behave as the UI expects.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.
