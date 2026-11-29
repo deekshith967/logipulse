@@ -166,6 +166,15 @@
   Tests: 347 total (+3 shipment and +3 exception index-usage tests, +1 migration test); removing each
   index fails its test.
 
+- Phase 2 (frontend dashboard), F1: `frontend/` scaffold (see `frontend/README.md`). React 19,
+  TypeScript 6, Vite 8, Tailwind CSS 4, React Router 7, TanStack Query 5, Recharts 3, Lucide; Vitest +
+  Testing Library; ESLint with `no-console` as an error. Exact pins, each at least two weeks old;
+  React Router 7 and TypeScript 6 chosen for Node 22.14 and typescript-eslint compatibility. Vite proxies
+  `/v1` and `/actuator/health` to the backend (no CORS on the backend, so same origin is required).
+  `.npmrc` `legacy-peer-deps=true` works around an npm 10 crash on a Vitest optional peer; all required
+  peers checked. No backend change. Planned next: F2 API client and connection page, F3 app shell,
+  F4-F8 pages, F9 optional key management, F10 polish and CI.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.
