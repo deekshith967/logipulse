@@ -70,30 +70,40 @@ public class ExceptionCheckQueue {
 	}
 
 	/**
-	 * Reconciliation sweep: like {@link #enqueue} but never waits. A missing row is inserted
-	 * ({@code ON CONFLICT DO NOTHING}); an existing row is updated only if not locked by someone else
-	 * (a locked row is being enqueued or evaluated right now anyway) and only if it is not in failure
-	 * handling ({@code attempts = 0}): a row backing off already has its retry scheduled, and a row parked
-	 * after failures must not be retried by every sweep. New events, a resolution or an operator re-queue it.
+	 * Reconciliation sweep write; never waits. {@code expectedGeneration} is the generation the sweep read, or
+	 * null if it found no row. A missing row is inserted due now ({@code ON CONFLICT DO NOTHING}: if ingestion
+	 * inserted it meanwhile, ingestion's row wins). An existing row is made due now only if it is
+	 * <ul>
+	 * <li>unchanged since the sweep read it (same generation): a newer write by ingestion, a worker, a
+	 * resolution or another sweep wins;</li>
+	 * <li>not in failure handling ({@code attempts = 0}): a row backing off already has its retry scheduled,
+	 * and a row parked after failures must not be retried by every sweep (new events, a resolution or an
+	 * operator re-queue it);</li>
+	 * <li>not locked by someone else (it is being enqueued or evaluated right now anyway).</li>
+	 * </ul>
+	 *
+	 * @return true if the row was inserted or made due
 	 */
-	public void enqueueWithoutWaiting(UUID tenantId, ShipmentKey shipment, Instant now) {
-		int inserted = jdbc.sql("""
-				insert into exception_checks (tenant_id, shipment_id, shipment_ref, due_at, generation, attempts)
-				values (:t, :s, :ref, :now, 1, 0)
-				on conflict (tenant_id, shipment_id) do nothing
-				""").param("t", tenantId).param("s", shipment.shipmentId()).param("ref", shipment.shipmentRef())
-			.param("now", utc(now))
-			.update();
-		if (inserted == 0) {
-			jdbc.sql("""
-					update exception_checks
-					   set due_at = least(due_at, :now), generation = generation + 1
-					 where (tenant_id, shipment_id) in (
-					       select tenant_id, shipment_id from exception_checks
-					        where tenant_id = :t and shipment_id = :s and attempts = 0
-					          for update skip locked)
-					""").param("t", tenantId).param("s", shipment.shipmentId()).param("now", utc(now)).update();
+	public boolean enqueueForReconciliation(UUID tenantId, ShipmentKey shipment, Long expectedGeneration, Instant now) {
+		if (expectedGeneration == null) {
+			return jdbc.sql("""
+					insert into exception_checks (tenant_id, shipment_id, shipment_ref, due_at, generation, attempts)
+					values (:t, :s, :ref, :now, 1, 0)
+					on conflict (tenant_id, shipment_id) do nothing
+					""").param("t", tenantId).param("s", shipment.shipmentId()).param("ref", shipment.shipmentRef())
+				.param("now", utc(now))
+				.update() == 1;
 		}
+		return jdbc.sql("""
+				update exception_checks
+				   set due_at = least(due_at, :now), generation = generation + 1
+				 where (tenant_id, shipment_id) in (
+				       select tenant_id, shipment_id from exception_checks
+				        where tenant_id = :t and shipment_id = :s and generation = :g and attempts = 0
+				          for update skip locked)
+				""").param("t", tenantId).param("s", shipment.shipmentId()).param("g", expectedGeneration)
+			.param("now", utc(now))
+			.update() == 1;
 	}
 
 	/**

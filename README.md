@@ -35,7 +35,7 @@ LogiPulse treats the event log as the source of truth:
 - **Exception management**: STALLED, LATE and ANOMALY detection by a concurrent-safe worker
   (`FOR UPDATE SKIP LOCKED`), one record per episode, explicit acknowledge / resolve lifecycle, never
   auto-resolved.
-- **Quality**: 320 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
+- **Quality**: 340 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
   tests, concurrency tests and mutation checks; GitHub Actions CI.
 
 ## Architecture
@@ -290,7 +290,11 @@ OUT_FOR_DELIVERY, 24h EXCEPTION, 120h RETURNING; LATE grace 60 min. All configur
 - **No alert floods**: at most one active STALLED and one active LATE per shipment; a resolved episode is
   never reopened; a new episode blocked by an active record opens after that record is resolved.
 - **Scheduling**: ingestion and resolution enqueue shipments; each queue row is due at the next time a rule
-  could fire; a reconciliation sweep runs daily (03:00 UTC) and at startup.
+  could fire. The worker runs every `logipulse.exceptions.worker.fixed-delay` (default 10 s) and drains due
+  work batch after batch for up to `logipulse.exceptions.worker.max-run-duration` (default 50 s), returning
+  as soon as nothing is due; on shutdown it finishes the shipment in progress and stops. A reconciliation
+  sweep runs daily (03:00 UTC) and at startup and re-enqueues only shipments whose queue entry is missing or
+  stale (new events not yet evaluated, a rules upgrade, or changed thresholds), never healthy ones.
 - **Failures**: a shipment whose evaluation fails is retried with exponential backoff (2, 4, 8, 16 minutes)
   without blocking other shipments, and is **parked** after `logipulse.exceptions.worker.max-attempts`
   (default 5) failures. Database or connection problems charge no attempts; the worker stops the cycle after

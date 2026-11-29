@@ -4,14 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.deekshith.logipulse.shipment.state.EventType;
 import com.deekshith.logipulse.shipment.state.RecordedEvent;
+import com.deekshith.logipulse.shipment.state.ShipmentProjection;
 import com.deekshith.logipulse.shipment.state.ShipmentState;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -133,6 +138,49 @@ class ExceptionRulesPropertyTest {
 				.allMatch(id -> active.stream().anyMatch(a -> a.id().equals(id)));
 			assertThat(e.conditionEnded()).as("seed %d", seed).isSorted();
 		}
+	}
+
+	/** Independent restatement of the scheduling rule (design.md section 10, "Scheduling"). */
+	static Optional<Instant> referenceNextDueAt(ShipmentState state, Instant frontier, Instant eta, Instant asOf,
+			ExceptionThresholds t) {
+		List<Instant> deadlines = new ArrayList<>();
+		if (frontier != null && !state.isTerminal()) {
+			deadlines.add(frontier.plus(t.stalled().get(state)));
+		}
+		if (eta != null && !state.isTerminal() && state != ShipmentState.RETURNING) {
+			deadlines.add(eta.plus(t.lateGrace()));
+		}
+		return deadlines.stream().filter(d -> d.isAfter(asOf)).min(Comparator.naturalOrder());
+	}
+
+	static ExceptionThresholds randomThresholds(Random r) {
+		Map<ShipmentState, Duration> stalled = new EnumMap<>(ExceptionThresholds.defaults().stalled());
+		stalled.replaceAll((state, d) -> Duration.ofHours(1 + r.nextInt(120)));
+		return new ExceptionThresholds(stalled, Duration.ofMinutes(r.nextInt(181)));
+	}
+
+	/**
+	 * Step 11: the reconciliation sweep recomputes a row's schedule with {@link ExceptionRules#nextDueAt} from the
+	 * persisted projection. It must equal what evaluate() scheduled, for any thresholds, and match an independent
+	 * statement of the rule.
+	 */
+	@Test
+	void nextDueAtMatchesEvaluationAndAnIndependentReference() {
+		int scheduled = 0;
+		for (long seed = 0; seed < SEEDS; seed++) {
+			Random r = new Random(seed);
+			List<IdentifiedEvent> events = randomSet(r);
+			Instant now = randomNow(r);
+			ExceptionThresholds t = randomThresholds(r);
+			Evaluation e = ExceptionRules.evaluate(events, List.of(), now, t);
+			ShipmentProjection p = e.projection();
+			Optional<Instant> recomputed = ExceptionRules.nextDueAt(p.state(), p.lastOccurredAt(), p.expectedDeliveryAt(), now, t);
+			assertThat(recomputed).as("seed %d: sweep recomputation", seed).isEqualTo(e.nextDueAt());
+			assertThat(recomputed).as("seed %d: reference", seed)
+				.isEqualTo(referenceNextDueAt(p.state(), p.lastOccurredAt(), p.expectedDeliveryAt(), now, t));
+			scheduled += recomputed.isPresent() ? 1 : 0;
+		}
+		assertThat(scheduled).as("the generator exercises scheduled rows").isGreaterThan(SEEDS / 10);
 	}
 
 }

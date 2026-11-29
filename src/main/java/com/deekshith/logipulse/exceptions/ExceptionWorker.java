@@ -24,6 +24,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -115,6 +117,12 @@ public class ExceptionWorker {
 	private volatile Runnable beforeRetryBookkeeping = () -> {
 	};
 
+	/**
+	 * TEST SEAM (package-private): monotonic time source for {@link #drain}'s budget, in nanoseconds. Never the
+	 * application {@link Clock}: the budget is elapsed run time, unaffected by wall-clock changes.
+	 */
+	private volatile LongSupplier ticker = System::nanoTime;
+
 	ExceptionWorker(ExceptionCheckQueue queue, ExceptionRecordRepository records, ShipmentRepository shipments,
 			EventLogReader eventLog, ExceptionThresholds thresholds, ExceptionProperties properties, Clock clock,
 			JsonMapper jsonMapper, PlatformTransactionManager transactionManager) {
@@ -135,9 +143,37 @@ public class ExceptionWorker {
 		} : hook;
 	}
 
+	void setTicker(LongSupplier ticker) {
+		this.ticker = ticker == null ? System::nanoTime : ticker;
+	}
+
 	/** Totals of one cycle. */
 	public record RunResult(int evaluated, int skipped, int failed, int opened, int cleared, int parked, int deferred,
 			boolean aborted) {
+	}
+
+	/** Why {@link #drain} returned. */
+	public enum StopReason {
+		/** A batch found no more due work. */
+		NO_WORK,
+		/** {@code worker.max-run-duration} elapsed; due work may remain for the next invocation. */
+		BUDGET,
+		/** A batch aborted after consecutive infrastructure failures. */
+		ABORTED,
+		/** Shutdown was requested or the thread was interrupted. */
+		STOPPED
+	}
+
+	/** Totals of one {@link #drain} invocation. */
+	public record DrainResult(int batches, int evaluated, int skipped, int failed, int opened, int cleared, int parked,
+			int deferred, StopReason stopReason) {
+	}
+
+	private enum BatchEnd {
+		NOTHING_DUE, FULL, ABORTED, HALTED
+	}
+
+	private record Batch(RunResult result, BatchEnd end) {
 	}
 
 	private record Step(boolean claimed, boolean skipped, int opened, int cleared) {
@@ -146,8 +182,60 @@ public class ExceptionWorker {
 
 	}
 
+	/**
+	 * Drains due work in consecutive batches (each one {@link #runOnce}-style cycle) until a batch finds nothing
+	 * more due, a batch aborts on infrastructure failures, {@code worker.max-run-duration} has elapsed, or
+	 * {@code stopRequested} / a thread interrupt asks it to stop. The budget and stop conditions are checked
+	 * before every claim, never inside a transaction: the row in progress always commits or rolls back
+	 * normally. One shipment and one connection at a time; safe to run concurrently in any number of instances.
+	 */
+	public DrainResult drain(BooleanSupplier stopRequested) {
+		long start = ticker.getAsLong();
+		long budget = properties.getWorker().getMaxRunDuration().toNanos();
+		BooleanSupplier halted = () -> stopRequested.getAsBoolean() || Thread.currentThread().isInterrupted();
+		BooleanSupplier mayClaim = () -> !halted.getAsBoolean() && ticker.getAsLong() - start < budget;
+		int batches = 0;
+		int evaluated = 0;
+		int skipped = 0;
+		int failed = 0;
+		int opened = 0;
+		int cleared = 0;
+		int parked = 0;
+		int deferred = 0;
+		StopReason reason;
+		while (true) {
+			Batch batch = runBatch(mayClaim);
+			RunResult r = batch.result();
+			batches++;
+			evaluated += r.evaluated();
+			skipped += r.skipped();
+			failed += r.failed();
+			opened += r.opened();
+			cleared += r.cleared();
+			parked += r.parked();
+			deferred += r.deferred();
+			if (batch.end() == BatchEnd.NOTHING_DUE) {
+				reason = StopReason.NO_WORK;
+				break;
+			}
+			if (batch.end() == BatchEnd.ABORTED) {
+				reason = StopReason.ABORTED;
+				break;
+			}
+			if (batch.end() == BatchEnd.HALTED) {
+				reason = halted.getAsBoolean() ? StopReason.STOPPED : StopReason.BUDGET;
+				break;
+			}
+		}
+		return new DrainResult(batches, evaluated, skipped, failed, opened, cleared, parked, deferred, reason);
+	}
+
 	/** One cycle: up to batch-size claims. Safe to run concurrently in any number of instances. */
 	public RunResult runOnce() {
+		return runBatch(() -> true).result();
+	}
+
+	private Batch runBatch(BooleanSupplier mayClaim) {
 		Set<String> tried = new HashSet<>();
 		int evaluated = 0;
 		int skipped = 0;
@@ -158,11 +246,17 @@ public class ExceptionWorker {
 		int deferred = 0;
 		int consecutiveInfraFailures = 0;
 		boolean aborted = false;
+		BatchEnd end = BatchEnd.FULL;
 		for (int i = 0; i < properties.getWorker().getBatchSize(); i++) {
+			if (!mayClaim.getAsBoolean()) {
+				end = BatchEnd.HALTED;
+				break;
+			}
 			AtomicReference<Claim> claimed = new AtomicReference<>();
 			try {
 				Step step = tx.execute(status -> evaluateNext(tried, claimed));
 				if (step == null || !step.claimed()) {
+					end = BatchEnd.NOTHING_DUE;
 					break;
 				}
 				consecutiveInfraFailures = 0;
@@ -197,12 +291,13 @@ public class ExceptionWorker {
 				}
 				else if (++consecutiveInfraFailures >= MAX_CONSECUTIVE_INFRA_FAILURES) {
 					aborted = true;
+					end = BatchEnd.ABORTED;
 					log.error("Exception worker cycle aborted after {} consecutive infrastructure failures", consecutiveInfraFailures);
 					break;
 				}
 			}
 		}
-		return new RunResult(evaluated, skipped, failed, opened, cleared, parked, deferred, aborted);
+		return new Batch(new RunResult(evaluated, skipped, failed, opened, cleared, parked, deferred, aborted), end);
 	}
 
 	private Step evaluateNext(Set<String> tried, AtomicReference<Claim> claimed) {

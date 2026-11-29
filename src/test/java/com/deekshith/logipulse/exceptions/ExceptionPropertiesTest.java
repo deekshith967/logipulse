@@ -24,7 +24,8 @@ class ExceptionPropertiesTest {
 		ExceptionProperties p = bind(Map.of());
 		assertThat(p.thresholds()).isEqualTo(ExceptionThresholds.defaults());
 		assertThat(p.getWorker().isEnabled()).isTrue();
-		assertThat(p.getWorker().getFixedDelay()).isEqualTo(Duration.ofSeconds(60));
+		assertThat(p.getWorker().getFixedDelay()).isEqualTo(Duration.ofSeconds(10));
+		assertThat(p.getWorker().getMaxRunDuration()).isEqualTo(Duration.ofSeconds(50));
 		assertThat(p.getWorker().getBatchSize()).isEqualTo(100);
 		assertThat(p.getReconciliation().getCron()).isEqualTo("0 0 3 * * *");
 		assertThat(p.getReconciliation().isOnStartup()).isTrue();
@@ -58,6 +59,14 @@ class ExceptionPropertiesTest {
 		assertThat(bind(Map.of("logipulse.exceptions.worker.max-attempts", "8")).getWorker().getMaxAttempts()).isEqualTo(8);
 		assertThatThrownBy(() -> bind(Map.of("logipulse.exceptions.worker.max-attempts", "0"))).rootCause()
 			.hasMessageContaining("worker.max-attempts must be >= 1");
+	}
+
+	@Test
+	void maxRunDurationBindsAndMustBePositive() {
+		assertThat(bind(Map.of("logipulse.exceptions.worker.max-run-duration", "20s")).getWorker().getMaxRunDuration())
+			.isEqualTo(Duration.ofSeconds(20));
+		assertThatThrownBy(() -> bind(Map.of("logipulse.exceptions.worker.max-run-duration", "0s"))).rootCause()
+			.hasMessageContaining("worker.max-run-duration must be positive");
 	}
 
 	@Test

@@ -526,21 +526,21 @@ class ExceptionWorkerTest extends PostgresIntegrationTest {
 	// ---------------------------------------------------------------- reconciliation
 
 	@Test
-	void sweepEnqueuesMissingRowsAndNonTerminalShipments() {
+	void sweepRecreatesMissingRowsButLeavesHealthyNonTerminalShipmentsAlone() {
 		ingest(ev("R-1", "PICKED_UP", T0));
 		worker.runOnce();
 		jdbc.sql("delete from exception_checks where tenant_id = :t and shipment_id = :s") // simulate a pre-V4 shipment
 			.param("t", tenant).param("s", shipment(tenant, "R-1")).update();
 		ingest(ev("R-2", "PICKED_UP", T0));
 		worker.runOnce(); // R-2 evaluated: non-terminal, scheduled in the future
-		long r2Generation = row("R-2").generation();
+		Row r2 = row("R-2");
 
 		clock.advance(Duration.ofHours(1));
 		reconciliation.sweep();
 		assertThat(row("R-1").dueAt()).as("missing row recreated, due now").isEqualTo(clock.instant());
 		assertThat(row("R-1").generation()).isEqualTo(1);
-		assertThat(row("R-2").dueAt()).as("non-terminal: always re-enqueued").isEqualTo(clock.instant());
-		assertThat(row("R-2").generation()).isEqualTo(r2Generation + 1);
+		// Step 11 (C4): a healthy non-terminal shipment is no longer re-enqueued by every sweep.
+		assertThat(row("R-2")).as("healthy: untouched").isEqualTo(r2);
 	}
 
 	@Test
@@ -598,7 +598,8 @@ class ExceptionWorkerTest extends PostgresIntegrationTest {
 				ingest(ev("K-" + i, "PICKED_UP", T0));
 			}
 			worker.runOnce();
-			reconciliation.sweep();
+			// Step 11: healthy rows are no longer sweep targets, so a rules-version bump makes all five stale.
+			assertThat(reconciliation.sweep(ExceptionRules.RULES_VERSION + 1, tenant)).isEqualTo(5);
 			for (int i = 0; i < 5; i++) {
 				assertThat(row("K-" + i).dueAt()).as("K-%d", i).isEqualTo(clock.instant());
 			}

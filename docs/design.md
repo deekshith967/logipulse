@@ -298,11 +298,13 @@ skew between instances, a resolve on an instance whose clock is behind the worke
   is still correct). *Superseded in Step 10:* the original "abort after 3 consecutive failures of any kind"
   and the unbounded hourly retries were replaced by the retry policy in section 13.
 - **Reconciliation** (`ExceptionReconciliation.sweep`): the section-7 conditions (a)-(d), keyset batches
-  of `reconciliation.batch-size` over `(tenant_id, id)`, `enqueueWithoutWaiting` per row. Since Step 10
-  it leaves rows in failure handling (`attempts > 0`) alone (section 13).
+  of `reconciliation.batch-size` over `(tenant_id, id)`, one queue write per row. Since Step 10
+  it leaves rows in failure handling (`attempts > 0`) alone (section 13); since Step 11 it enqueues only
+  missing or stale rows, with generation-conditional writes (section 14).
 - **Scheduling** (`ExceptionSchedulingConfiguration`): `@Scheduled(fixedDelay)` worker, cron sweep in UTC,
   sweep on `ApplicationReadyEvent`; disabled when `logipulse.exceptions.worker.enabled=false` (the `it`
-  test profile and the one-shot `bootstrap` profile, whose process must exit after the runner).
+  test profile and the one-shot `bootstrap` profile, whose process must exit after the runner). Since
+  Step 11 each worker invocation drains several batches within a time budget (section 14).
 - **Configuration** (`ExceptionProperties`, `logipulse.exceptions.*`): threshold overrides merged onto the
   approved defaults and validated at startup.
 
@@ -495,5 +497,112 @@ the test-only `test_worker_failures` table and a trigger on the completion write
 - A row that fails persistently with an infrastructure-classified error is deferred every 2 minutes and
   never parked. This is not reachable today: no statement or lock timeout is configured and the worker
   never waits on locks.
-- The worker still drains one batch per cycle (audit C2), and the sweep still re-enqueues every healthy
-  non-terminal shipment with due now (C4).
+- At Step 10 the worker still drained one batch per cycle (audit C2) and the sweep still re-enqueued every
+  healthy non-terminal shipment (C4); both were resolved in Step 11 (section 14).
+
+## 14. Worker draining and reconciliation eligibility (Step 11)
+
+Fixes audit findings C2 and C4. No migration and no dependency; the exception rules, the lifecycle, the
+Step 10 retry policy and the generation guard are unchanged.
+
+### C2: one invocation drains several batches
+Root cause: `runOnce()` claimed at most `batch-size` rows and the scheduler then waited `fixed-delay`
+(60 s) even with more work due, so throughput was capped at about 100 rows per minute per instance.
+
+- `ExceptionWorker.drain(stopRequested)` repeats batches. A batch is the former `runOnce()` cycle, which
+  is still available, with the same per-row transactions and per-batch "tried" set, so the `NOT IN` list
+  stays at most `batch-size` long. It returns when:
+  - a batch found nothing more due (`NO_WORK`);
+  - a batch aborted after 3 consecutive infrastructure failures (`ABORTED`; the next attempt is at the next
+    invocation);
+  - `worker.max-run-duration` elapsed (`BUDGET`, default 50 s);
+  - a stop was requested or the thread was interrupted (`STOPPED`).
+- The budget and stop conditions are checked before every claim, never inside a transaction: the row in
+  progress always commits or rolls back normally. The budget uses a monotonic clock (`System.nanoTime`),
+  not the application clock.
+- Row-specific failures do not end a drain. A block of failing rows is handled in one invocation, and
+  parked and backing-off rows are not due, so they are not claimed.
+- One shipment and one connection at a time, so a drain cannot exhaust the pool or use more than one core.
+  Concurrent drains (other instances) are separated by SKIP LOCKED as before.
+- Scheduler (`ExceptionScheduler`):
+  - `fixedDelay` (default changed from 60 s to **10 s**) never overlaps an invocation with itself, and an
+    in-instance guard refuses a concurrent invocation, for example with a larger scheduler pool.
+  - On `ContextClosedEvent`, which is published before lifecycle beans stop and before the connection pool
+    is destroyed, a stop flag makes the running drain, and the sweep between batches, return after the
+    current row or batch.
+  - `spring.task.scheduling.shutdown.await-termination=true` (period 30 s) lets that finish.
+- Under a sustained backlog the worker is busy about 50 s of every 60 s, and idle pickup latency is at most
+  about 10 s.
+
+### C4: reconciliation enqueues only missing or stale rows
+Root cause: condition (d) selected every non-terminal shipment, because STALLED and LATE thresholds are
+configurable and the queue does not record which thresholds a row was scheduled with. Every startup and
+every 03:00 run therefore re-evaluated all active shipments ahead of fresh ingestion.
+
+The fix rests on the scheduling rule being pure. `ExceptionRules.nextDueAt(state, frontier, eta, asOf,
+thresholds)` is extracted from `evaluate()`, which now calls it. For a healthy row the persisted projection
+(`state`, `last_occurred_at`, `expected_delivery_at`) equals the derivation the rules used, and `evaluated_at`
+is the evaluation's `now`. So the stored `due_at` can be recomputed exactly.
+
+A shipment is enqueued only if:
+- (a) it has no queue row; or its row has `attempts = 0` and is not already due (`due_at` NULL or in the
+  future), and
+- (b) its event watermark is stale (`evaluated_event_count` NULL or below `event_count`), or
+- (c) it was evaluated with an older `RULES_VERSION`, or
+- (d) it is non-terminal and `nextDueAt(..., asOf = evaluated_at, configured thresholds)` is earlier than
+  `due_at` (NULL means never). In other words, the row was scheduled with thresholds that are no longer
+  configured:
+  - shortened: re-enqueued, because the condition may already hold;
+  - lengthened: a row parked by its schedule gets a deadline ahead and is evaluated once;
+  - unchanged: never selected.
+
+Anomalies on terminal shipments are still found through (b). Rows already due are skipped, because they
+need nothing and a generation bump could only supersede a worker's failure bookkeeping. Parked and
+backing-off rows stay protected (Step 10).
+
+Writes: `ExceptionCheckQueue.enqueueForReconciliation` inserts a missing row with `ON CONFLICT DO NOTHING`,
+or makes an existing row due now only if its generation still equals the one the sweep read (and
+`attempts = 0`, `FOR UPDATE SKIP LOCKED`). A concurrent ingestion, worker evaluation or resolution
+therefore always wins, and the sweep never pulls a just-evaluated row back to now.
+
+Queries: the claim query and its partial index are unchanged. The sweep remains one keyset pass over
+`shipments` joined to its queue row; (d) is computed in Java per non-terminal row. No new index. The scan
+cost is unchanged; writes and worker evaluations for healthy rows drop to zero.
+
+### Verification
+- `ExceptionDrainTest` (9, with a fake monotonic ticker and no sleeps):
+  - 250 rows drained in 3 batches in one invocation;
+  - an immediate return when nothing is due;
+  - an exact stop at the time budget;
+  - 4 concurrent drains evaluating each row once;
+  - infrastructure aborts, and row failures that do not stop the drain;
+  - a stop request taking effect after the row in progress;
+  - an interrupted thread;
+  - the scheduler's overlap guard and context-close stop.
+- `ExceptionReconciliationTest` (9):
+  - healthy rows are never written: non-terminal, with an ETA, parked by schedule, and terminal;
+  - an already-due row is untouched;
+  - a missing row is recreated;
+  - a stale watermark, including on a terminal shipment, is reconciled;
+  - a rules-version bump is reconciled;
+  - shortened STALLED threshold, shortened LATE grace, and lengthened threshold;
+  - ingestion between the sweep's read and write wins.
+- `ExceptionRulesPropertyTest`: `nextDueAt` equals `evaluate()`'s schedule and an independent restatement of
+  the rule over 1000 seeds with random thresholds.
+- Mutation checks, each caught:
+  - single-batch drain;
+  - no budget;
+  - old condition (d);
+  - (d) never flags;
+  - no generation compare-and-set;
+  - no already-due filter.
+
+### Remaining risks
+- (d) relies on the persisted projection matching the event log (rule R6). A writer that changed events
+  without updating `event_count` would be missed by both (b) and (d), as before.
+- The sweep still reads every shipment at startup and daily. That is fine at the current scale; it could
+  later be narrowed by an index.
+- Fresh ingestion still waits behind an older backlog (claims are ordered by `due_at`). Draining shortens
+  that wait, but there is no priority lane.
+- The shutdown sequence is verified through the stop flag and the guard (unit level), not through a real
+  application-context close.

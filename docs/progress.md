@@ -140,6 +140,22 @@
   asserts that row failures do not abort). Mutation checks (old abort rule, never parking, no
   sweep guard, no infrastructure classification) each caught.
 
+- Step 11: worker draining and reconciliation eligibility (audit C2 + C4, design.md section 14).
+  C2: `ExceptionWorker.drain` repeats batches until nothing is due, a batch aborts on infrastructure
+  failures, `worker.max-run-duration` (default 50 s, monotonic clock) elapses, or shutdown is requested
+  (checked before every claim, never inside a transaction); the scheduler calls it with an in-instance
+  overlap guard and a stop flag set on `ContextClosedEvent`; `worker.fixed-delay` default 60 s -> 10 s;
+  `spring.task.scheduling.shutdown.await-termination=true` (30 s). C4: the sweep enqueues a row only if
+  it is missing, or (attempts = 0, not already due, and) its event watermark or rules version is stale,
+  or its stored due_at is later than `ExceptionRules.nextDueAt` recomputes under the configured
+  thresholds (extracted from `evaluate`, one formula); healthy rows get no write at all. Sweep writes
+  are conditional on the generation read (`enqueueForReconciliation`), so concurrent ingestion, workers
+  and resolutions win. No migration or dependency. Tests: 340 total (+9 drain, +9 reconciliation,
+  +1 differential property over 1000 seeds with random thresholds, +1 property). Two existing sweep
+  tests changed on purpose (a healthy non-terminal row is no longer re-enqueued; keyset batching now
+  uses a rules-version bump). Mutation checks (single-batch drain, no budget, old condition (d), (d)
+  never flags, no generation CAS, no already-due filter) each caught.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

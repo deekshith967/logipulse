@@ -16,7 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * logipulse.exceptions.stalled.in-transit=36h       # any non-terminal state
  * logipulse.exceptions.late-grace=30m
  * logipulse.exceptions.worker.enabled=true          # false in the "it" test profile
- * logipulse.exceptions.worker.fixed-delay=PT60S
+ * logipulse.exceptions.worker.fixed-delay=PT10S       # pause between worker invocations
+ * logipulse.exceptions.worker.max-run-duration=PT50S  # budget of one invocation (it drains several batches)
  * logipulse.exceptions.worker.batch-size=100
  * logipulse.exceptions.worker.max-attempts=5        # row-specific failures before a check is parked
  * logipulse.exceptions.reconciliation.cron=0 0 3 * * *   # UTC
@@ -71,7 +72,9 @@ public class ExceptionProperties {
 
 		private boolean enabled = true;
 
-		private Duration fixedDelay = Duration.ofSeconds(60);
+		private Duration fixedDelay = Duration.ofSeconds(10);
+
+		private Duration maxRunDuration = Duration.ofSeconds(50);
 
 		private int batchSize = 100;
 
@@ -91,6 +94,17 @@ public class ExceptionProperties {
 
 		public void setFixedDelay(Duration fixedDelay) {
 			this.fixedDelay = fixedDelay;
+		}
+
+		public Duration getMaxRunDuration() {
+			return maxRunDuration;
+		}
+
+		public void setMaxRunDuration(Duration maxRunDuration) {
+			if (maxRunDuration == null || maxRunDuration.isNegative() || maxRunDuration.isZero()) {
+				throw new IllegalArgumentException("worker.max-run-duration must be positive");
+			}
+			this.maxRunDuration = maxRunDuration;
 		}
 
 		public int getBatchSize() {

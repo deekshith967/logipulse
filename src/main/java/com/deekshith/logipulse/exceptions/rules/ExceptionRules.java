@@ -125,13 +125,30 @@ public final class ExceptionRules {
 		}
 		ended.sort(null);
 
+		return new Evaluation(projection, candidates, ended, nextDueAt(state, frontier, eta, now, thresholds),
+				projection.eventCount(), RULES_VERSION);
+	}
+
+	/**
+	 * The scheduling rule on its own (see {@code nextDueAt} above): the earliest of the STALLED deadline
+	 * ({@code frontier + threshold(state)}, non-terminal only) and the LATE deadline ({@code eta + grace}, if in
+	 * scope) that is strictly after {@code asOf}. {@link #evaluate} uses it with the derived projection; the
+	 * reconciliation sweep uses it with the persisted projection to detect a queue row scheduled with
+	 * thresholds that are no longer configured. One formula for both.
+	 */
+	public static Optional<Instant> nextDueAt(ShipmentState state, Instant frontier, Instant eta, Instant asOf,
+			ExceptionThresholds thresholds) {
+		Objects.requireNonNull(state, "state");
+		Objects.requireNonNull(asOf, "asOf");
+		Instant stalledDeadline = frontier != null && !state.isTerminal() ? frontier.plus(thresholds.stalledThreshold(state)) : null;
+		Instant lateDeadline = eta != null && lateInScope(state) ? eta.plus(thresholds.lateGrace()) : null;
 		Instant next = null;
 		for (Instant deadline : new Instant[] { stalledDeadline, lateDeadline }) {
-			if (deadline != null && deadline.isAfter(now) && (next == null || deadline.isBefore(next))) {
+			if (deadline != null && deadline.isAfter(asOf) && (next == null || deadline.isBefore(next))) {
 				next = deadline;
 			}
 		}
-		return new Evaluation(projection, candidates, ended, Optional.ofNullable(next), projection.eventCount(), RULES_VERSION);
+		return Optional.ofNullable(next);
 	}
 
 	static boolean lateInScope(ShipmentState state) {

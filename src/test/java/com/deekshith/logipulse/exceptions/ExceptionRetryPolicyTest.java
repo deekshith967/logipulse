@@ -447,13 +447,16 @@ class ExceptionRetryPolicyTest extends PostgresIntegrationTest {
 		assertThat(backingOff.attempts()).isEqualTo(1);
 		clock.advance(Duration.ofMinutes(1)); // still inside RS-BACKOFF's backoff
 
-		// The daily and the startup sweep both run this method (production sweeps every tenant).
-		assertThat(reconciliation.sweep(ExceptionRules.RULES_VERSION, tenant)).as("only RS-OK").isEqualTo(1);
-		assertThat(reconciliation.sweep(ExceptionRules.RULES_VERSION + 1, tenant)).as("rules bump: still only RS-OK").isEqualTo(1);
+		// The daily and the startup sweep both run this method (production sweeps every tenant). Since Step 11 a
+		// healthy row (RS-OK) is not re-enqueued either; a rules-version bump re-enqueues it, but never the
+		// parked or backing-off rows.
+		assertThat(reconciliation.sweep(ExceptionRules.RULES_VERSION, tenant)).as("nothing stale").isZero();
+		assertThat(reconciliation.sweep(ExceptionRules.RULES_VERSION + 1, tenant)).as("rules bump: only RS-OK").isEqualTo(1);
 
 		// The sweep's write itself is guarded too (a row can start failing between the sweep's read and write).
-		new TransactionTemplate(transactionManager).executeWithoutResult(s -> queue.enqueueWithoutWaiting(tenant,
-				new ExceptionCheckQueue.ShipmentKey(shipment("RS-PARKED"), "RS-PARKED"), clock.instant()));
+		Boolean written = new TransactionTemplate(transactionManager).execute(s -> queue.enqueueForReconciliation(tenant,
+				new ExceptionCheckQueue.ShipmentKey(shipment("RS-PARKED"), "RS-PARKED"), parked.generation(), clock.instant()));
+		assertThat(written).isFalse();
 
 		assertThat(row("RS-PARKED")).as("parked row untouched").isEqualTo(parked);
 		assertThat(row("RS-BACKOFF")).as("backoff not cut short").isEqualTo(backingOff);
