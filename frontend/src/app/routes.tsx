@@ -5,9 +5,6 @@ import { ExceptionDetailDrawer } from '../features/exceptions/ExceptionDetailDra
 import { ExceptionsPage } from '../features/exceptions/ExceptionsPage.tsx';
 import { NotFoundPage } from '../features/NotFoundPage.tsx';
 import { OverviewPage } from '../features/overview/OverviewPage.tsx';
-import {
-  AnalyticsPlaceholder,
-} from '../features/placeholders/pages.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
 import { ShipmentDetailPage } from '../features/shipments/detail/ShipmentDetailPage.tsx';
 import { ShipmentsPage } from '../features/shipments/ShipmentsPage.tsx';
@@ -33,7 +30,8 @@ export const appRoutes: RouteObject[] = [
             element: <ExceptionsPage />,
             children: [{ path: ':exceptionId', element: <ExceptionDetailDrawer /> }],
           },
-          { path: 'analytics', element: <AnalyticsPlaceholder /> },
+          // Loaded on first visit, so the chart library stays out of the main bundle.
+          { path: 'analytics', lazy: async () => ({ Component: (await import('../features/analytics/AnalyticsPage.tsx')).AnalyticsPage }) },
         ],
       },
       { path: '*', element: <NotFoundPage /> },

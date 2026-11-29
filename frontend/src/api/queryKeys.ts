@@ -20,4 +20,13 @@ export const queryKeys = {
     list: (query: ExceptionListQuery) => ['exceptions', 'list', query] as const,
     detail: (id: string) => ['exceptions', 'detail', id] as const,
   },
+  /** Analytics sections, keyed by their window (ISO start and end) so another range or day is another entry. */
+  analytics: {
+    all: ['analytics'] as const,
+    created: (start: string, end: string, range: string) => ['analytics', 'created', start, end, range] as const,
+    cohort: (start: string, end: string) => ['analytics', 'cohort', start, end] as const,
+    deliveries: (start: string, end: string) => ['analytics', 'deliveries', start, end] as const,
+    exceptions: (start: string, end: string) => ['analytics', 'exceptions', start, end] as const,
+    longest: ['analytics', 'longest'] as const,
+  },
 };

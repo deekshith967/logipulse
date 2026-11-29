@@ -6,8 +6,8 @@ import { Skeleton } from './States.tsx';
 
 interface StatTileProps {
   label: string;
-  /** undefined while loading or when unavailable. */
-  value: number | undefined;
+  /** A count (formatted here) or ready-made text such as "92%" or "2 d 4 h"; undefined while loading or unavailable. */
+  value: number | string | undefined;
   /** The figure could not be loaded; the card that owns the request shows the error and its retry. */
   unavailable?: boolean;
   /** The figure is from an earlier load: its latest refresh failed. The page explains; the tile only marks it. */
@@ -35,7 +35,7 @@ export function StatTile({ label, value, unavailable = false, stale = false, det
         <Skeleton className="mt-2 h-8 w-20" />
       ) : (
         <div className="mt-1 flex items-center gap-2">
-          <p className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">{formatNumber(value)}</p>
+          <p className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">{typeof value === 'number' ? formatNumber(value) : value}</p>
           {stale && (
             <span className="rounded px-1.5 py-0.5 text-[11px] leading-4 font-medium text-amber-800 ring-1 ring-amber-300 ring-inset">
               Stale

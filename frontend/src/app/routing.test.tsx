@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { apiUrl, server } from '../test/server.ts';
 import { connectedKeyStore, renderApp, TEST_API_KEY } from '../test/utils.tsx';
 
@@ -36,6 +36,12 @@ function heading() {
 }
 
 describe('routing and the key guard', () => {
+  // The analytics page is a lazy route; load its module once up front (the chart library takes a few seconds to
+  // transform on first import), so navigating to it in a test is not a race against that.
+  beforeAll(async () => {
+    await import('../features/analytics/AnalyticsPage.tsx');
+  }, 30_000);
+
   it('sends an unconnected visitor to the API configuration page and back after connecting', async () => {
     server.use(http.get(apiUrl('/actuator/health'), () => HttpResponse.json({ status: 'UP' })));
     tenantOk();
@@ -93,7 +99,7 @@ describe('routing and the key guard', () => {
   it('opens the mobile navigation drawer, closes it with Escape, and closes it after navigating', async () => {
     tenantOk();
     const user = userEvent.setup();
-    renderApp('/overview', { keyStore: connectedKeyStore() });
+    const { queryClient } = renderApp('/overview', { keyStore: connectedKeyStore() });
 
     await user.click(screen.getByRole('button', { name: 'Open navigation' }));
     const drawer = screen.getByRole('dialog', { name: 'Navigation' });
@@ -107,7 +113,10 @@ describe('routing and the key guard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open navigation' }));
     await user.click(within(screen.getByRole('dialog', { name: 'Navigation' })).getByRole('link', { name: 'Analytics' }));
-    expect(heading()).toHaveTextContent('Analytics');
+    // The analytics page is loaded on first visit.
+    await waitFor(() => expect(heading()).toHaveTextContent('Analytics'));
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).not.toBeInTheDocument();
+    // Its requests are queued (a few at a time); let them all finish inside this test.
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   });
 });
