@@ -53,6 +53,24 @@ class ExceptionReadRepository {
 	}
 
 	Page find(UUID tenantId, ExceptionQuery query) {
+		ListStatement statement = listStatement(tenantId, query);
+		long total = jdbc.sql(statement.countSql()).params(statement.params()).query(Long.class).single();
+		if (total == 0 || query.offset() >= total) {
+			return new Page(List.of(), total);
+		}
+		List<ExceptionView> content = jdbc.sql(statement.pageSql())
+			.params(statement.params())
+			.query(ExceptionReadRepository::map)
+			.list();
+		return new Page(content, total);
+	}
+
+	/** The listing's count and page statements with their bound parameters (the count ignores limit/offset). */
+	record ListStatement(String countSql, String pageSql, Map<String, Object> params) {
+	}
+
+	/** Package-private so tests can EXPLAIN exactly the SQL the listing runs (Step 12 index checks). */
+	ListStatement listStatement(UUID tenantId, ExceptionQuery query) {
 		StringBuilder where = new StringBuilder(" where r.tenant_id = :tenantId and r.status in (:statuses)");
 		Map<String, Object> params = new HashMap<>();
 		params.put("tenantId", tenantId);
@@ -65,17 +83,10 @@ class ExceptionReadRepository {
 			where.append(" and r.shipment_ref = :ref");
 			params.put("ref", query.shipmentRef());
 		}
-		long total = jdbc.sql("select count(*) from exception_records r" + where).params(params).query(Long.class).single();
-		if (total == 0 || query.offset() >= total) {
-			return new Page(List.of(), total);
-		}
 		params.put("limit", query.size());
 		params.put("offset", query.offset());
-		List<ExceptionView> content = jdbc.sql(SELECT + where + ORDER + " limit :limit offset :offset")
-			.params(params)
-			.query(ExceptionReadRepository::map)
-			.list();
-		return new Page(content, total);
+		return new ListStatement("select count(*) from exception_records r" + where, SELECT + where + ORDER + " limit :limit offset :offset",
+				Map.copyOf(params));
 	}
 
 	private static ExceptionView map(ResultSet rs, int row) throws SQLException {

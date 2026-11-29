@@ -156,6 +156,16 @@
   uses a rules-version bump). Mutation checks (single-batch drain, no budget, old condition (d), (d)
   never flags, no generation CAS, no already-due filter) each caught.
 
+- Step 12: listing indexes (audit C5, design.md section 15). `V5__listing_indexes.sql`:
+  `ix_shipments_tenant_created (tenant_id, created_at)`, `ix_exception_records_tenant_opened
+  (tenant_id, opened_at)` and the partial `ix_exception_records_active_opened` (OPEN/ACKNOWLEDGED).
+  Measured on a throwaway PostgreSQL 17 with synthetic data (1M shipments per tenant): default listings
+  from ~117 ms (full scan + sort, deep pages spilling to disk) to < 1 ms for early pages; no API change.
+  Cursor pagination, optional counts and sort indexes on mutable columns documented, not implemented.
+  The repositories expose their listing SQL package-privately so tests EXPLAIN the real statements.
+  Tests: 347 total (+3 shipment and +3 exception index-usage tests, +1 migration test); removing each
+  index fails its test.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

@@ -35,7 +35,7 @@ LogiPulse treats the event log as the source of truth:
 - **Exception management**: STALLED, LATE and ANOMALY detection by a concurrent-safe worker
   (`FOR UPDATE SKIP LOCKED`), one record per episode, explicit acknowledge / resolve lifecycle, never
   auto-resolved.
-- **Quality**: 340 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
+- **Quality**: 347 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
   tests, concurrency tests and mutation checks; GitHub Actions CI.
 
 ## Architecture
@@ -338,7 +338,9 @@ request on Ubuntu with Java 17.
 - **Data retention**: idempotency records never expire; the event table blocks UPDATE/DELETE but not
   TRUNCATE (run the application as a non-owner database role in production).
 - **Scale**: re-derivation reads a shipment's full event set on every ingestion that adds events, which suits
-  tens to hundreds of events per shipment; the timeline is not paginated.
+  tens to hundreds of events per shipment; the timeline is not paginated. Listings use OFFSET paging with
+  an index for the default orders (V5); each list request also counts the matching rows, which grows with
+  the tenant's size, and very deep pages and the non-default sort fields are not index-backed.
 - **API**: no admin API for tenants (use the bootstrap profile); a tenant can revoke its own last key; no
   rate limiting; refs containing `/` are only reachable via `?shipmentRef=`, and a shipment literally named
   `summary` has no detail route (use the list filter).

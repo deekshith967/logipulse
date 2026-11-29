@@ -47,6 +47,24 @@ public class ShipmentReadRepository {
 
 	/** One page plus the total under the same tenant-scoped filter. */
 	public Page find(UUID tenantId, ShipmentQuery query) {
+		ListStatement statement = listStatement(tenantId, query);
+		long total = jdbc.sql(statement.countSql()).params(statement.params()).query(Long.class).single();
+		if (total == 0 || query.offset() >= total) {
+			return new Page(List.of(), total);
+		}
+		List<ShipmentView> content = jdbc.sql(statement.pageSql())
+			.params(statement.params())
+			.query(ShipmentReadRepository::map)
+			.list();
+		return new Page(content, total);
+	}
+
+	/** The listing's count and page statements with their bound parameters (the count ignores limit/offset). */
+	record ListStatement(String countSql, String pageSql, Map<String, Object> params) {
+	}
+
+	/** Package-private so tests can EXPLAIN exactly the SQL the listing runs (Step 12 index checks). */
+	ListStatement listStatement(UUID tenantId, ShipmentQuery query) {
 		StringBuilder where = new StringBuilder(" from shipments s where s.tenant_id = :tenantId");
 		Map<String, Object> params = new HashMap<>();
 		params.put("tenantId", tenantId);
@@ -61,11 +79,6 @@ public class ShipmentReadRepository {
 		range(where, params, "s.created_at", "createdFrom", query.createdFrom(), "createdTo", query.createdTo());
 		range(where, params, "s.updated_at", "updatedFrom", query.updatedFrom(), "updatedTo", query.updatedTo());
 
-		long total = jdbc.sql("select count(*)" + where).params(params).query(Long.class).single();
-		if (total == 0 || query.offset() >= total) {
-			return new Page(List.of(), total);
-		}
-
 		String direction = query.descending() ? " desc" : " asc";
 		String nulls = query.sortField().nullable ? " nulls last" : "";
 		String orderBy = query.sortField() == ShipmentQuery.SortField.shipmentRef
@@ -73,11 +86,8 @@ public class ShipmentReadRepository {
 				: " order by " + query.sortField().column + direction + nulls + ", s.shipment_ref COLLATE \"C\" asc";
 		params.put("limit", query.size());
 		params.put("offset", query.offset());
-		List<ShipmentView> content = jdbc.sql("select " + COLUMNS + where + orderBy + " limit :limit offset :offset")
-			.params(params)
-			.query(ShipmentReadRepository::map)
-			.list();
-		return new Page(content, total);
+		return new ListStatement("select count(*)" + where, "select " + COLUMNS + where + orderBy + " limit :limit offset :offset",
+				Map.copyOf(params));
 	}
 
 	public record Summary(long total, Map<ShipmentState, Long> byState, long withExpectedDelivery, long withIgnoredEvents) {

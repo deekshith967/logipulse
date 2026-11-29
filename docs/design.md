@@ -606,3 +606,65 @@ cost is unchanged; writes and worker evaluations for healthy rows drop to zero.
   that wait, but there is no priority lane.
 - The shutdown sequence is verified through the stop flag and the guard (unit level), not through a real
   application-context close.
+
+## 15. Listing indexes (Step 12)
+
+Fixes audit finding C5. Migration `V5__listing_indexes.sql` adds three indexes; no API, query or
+behaviour change, no existing index changed or dropped.
+
+### Findings (measured on PostgreSQL 17, synthetic data: 1M shipments and ~330k exception records in one tenant)
+Before V5, every tenant-scoped listing did a parallel sequential scan of the tenant's rows plus a sort:
+- the default shipment listing (`createdAt desc`) took about 117 ms for page 0;
+- an offset of 50,000 sorted about 40 MB on disk (about 252 ms);
+- the default exception listing (ACTIVE) took about 43 ms, and ALL about 89 ms.
+
+`ix_exception_records_listing (tenant_id, status, opened_at)` is ordered by status first, so it cannot
+provide `opened_at` order for the multi-status ACTIVE and ALL listings. `uq_shipments_tenant_ref` uses the
+database collation (`en_US.utf8`), so it cannot provide the `shipment_ref COLLATE "C"` order either.
+
+### Indexes
+| Index | Serves | Write cost |
+|---|---|---|
+| `ix_shipments_tenant_created (tenant_id, created_at)` | default listing in both directions (read backward for desc), `createdFrom`/`createdTo`, state-filtered listings | inserts only: `created_at` never changes, so ingestion's shipment updates are unaffected |
+| `ix_exception_records_tenant_opened (tenant_id, opened_at)` | `status=ALL`, `RESOLVED`, deep pages | inserts only (`opened_at` never changes) |
+| `ix_exception_records_active_opened (tenant_id, opened_at) WHERE status IN ('OPEN','ACKNOWLEDGED')` | the default ACTIVE listing (and with a type filter) and its count (index-only) | inserts, acknowledge and resolve (rare) |
+
+The `shipment_ref COLLATE "C"` (and exception) tie-breakers are applied by PostgreSQL's incremental sort
+within equal timestamps, so `LIMIT` stops early. Including the tie-breaker columns in the index is not
+needed.
+
+Measured afterwards:
+- default shipment listing: page 0 about 0.15 ms, offset 50,000 about 95 ms;
+- state-filtered page 0: 0.3 to 1.1 ms (no separate state index needed);
+- createdAt range: about 0.06 ms;
+- ACTIVE exception listing: about 0.13 ms; ALL: about 0.14 ms; ACTIVE count: 23 → 9 ms.
+
+Size: 43 MB per 1M shipments; 13 MB plus 4 MB for 330k exception records. Built with a plain
+`CREATE INDEX` in Flyway's transaction, which blocks writes while building (about 0.5 s per 1M shipments
+on a laptop). Use `CREATE INDEX CONCURRENTLY` in a non-transactional migration for much larger production
+tables.
+
+### Deliberately not done (no evidence yet)
+- Indexes for the mutable sort fields (`updatedAt`, `stateSince`, `lastOccurredAt`, `expectedDeliveryAt`)
+  and `(tenant_id, state, created_at)`. Those columns change during ingestion (`updated_at` on every
+  event), so these indexes would make those updates non-HOT and rewrite every shipment index.
+- `(tenant_id, shipment_ref COLLATE "C")` for `sort=shipmentRef`, and exception `(tenant_id, shipment_ref)`.
+- Dropping `ix_exception_records_listing` (still the best plan for single-status listings).
+- Cursor (keyset) pagination. With the index, early pages are sub-millisecond and the per-request
+  `count(*)` (about 43 ms per 1M rows, O(matching rows)) now dominates; OFFSET stays linear (about 0.5 s at
+  offset 500,000). A backward-compatible design, if real deep-paging use appears:
+  - an opt-in `cursor`/`nextCursor` pair, `sort=createdAt` and the exception listing first;
+  - predicate `created_at <= :c AND (created_at < :c OR shipment_ref COLLATE "C" > :r)`, measured 0.06 ms
+    at depth 50,000;
+  - an opaque, versioned, validated cursor bound to the sort and filters;
+  - nullable sorts stay on OFFSET.
+
+### Verification
+- `FlywayMigrationTest` checks the exact index definitions.
+- `ShipmentListingIndexTest` and `ExceptionListingIndexTest` EXPLAIN exactly the SQL the repositories run
+  (via a package-private `listStatement` hook). With sequential scans, bitmap scans and explicit sorts
+  disabled for the transaction, the plans use the expected index with no full sort:
+  - default order in both directions, deep pages, createdAt ranges and state filters;
+  - ACTIVE (also with a type filter), ALL and every single status.
+- An index-ordered plan keeps the C-collation tie-break.
+- Removing each V5 index makes its test fail.

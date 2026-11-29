@@ -31,7 +31,7 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 		MigrationInfo[] applied = flyway.info().applied();
 		assertThat(applied).isNotEmpty().allSatisfy(m -> assertThat(m.getState()).isEqualTo(MigrationState.SUCCESS));
 		assertThat(flyway.info().pending()).isEmpty();
-		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
+		assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5");
 	}
 
 	@Test
@@ -40,10 +40,31 @@ class FlywayMigrationTest extends PostgresIntegrationTest {
 			.sql("select version, description, success from flyway_schema_history where version is not null order by installed_rank")
 			.query()
 			.listOfRows();
-		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2", "3", "4");
+		assertThat(rows).extracting(r -> r.get("version")).containsExactly("1", "2", "3", "4", "5");
 		assertThat(rows).extracting(r -> r.get("description"))
-			.containsExactly("tenants and api keys", "shipments events idempotency", "shipment state projection", "exception records");
+			.containsExactly("tenants and api keys", "shipments events idempotency", "shipment state projection", "exception records",
+				"listing indexes");
 		assertThat(rows).allSatisfy(r -> assertThat(r.get("success")).isEqualTo(true));
+	}
+
+	@Test
+	void v5AddsTheListingIndexes() {
+		Map<String, String> definitions = new java.util.HashMap<>();
+		jdbc.sql("""
+				select indexname, indexdef from pg_indexes where schemaname = 'public'
+				   and indexname in ('ix_shipments_tenant_created', 'ix_exception_records_tenant_opened', 'ix_exception_records_active_opened')
+				""").query(rs -> {
+			definitions.put(rs.getString("indexname"), rs.getString("indexdef"));
+		});
+		assertThat(definitions).containsOnlyKeys("ix_shipments_tenant_created", "ix_exception_records_tenant_opened",
+				"ix_exception_records_active_opened");
+		assertThat(definitions.get("ix_shipments_tenant_created")).endsWith("ON public.shipments USING btree (tenant_id, created_at)");
+		assertThat(definitions.get("ix_exception_records_tenant_opened"))
+			.endsWith("ON public.exception_records USING btree (tenant_id, opened_at)");
+		assertThat(definitions.get("ix_exception_records_active_opened"))
+			.endsWith("ON public.exception_records USING btree (tenant_id, opened_at) WHERE ((status)::text = ANY ((ARRAY['OPEN'::character varying, 'ACKNOWLEDGED'::character varying])::text[]))");
+		assertThat(jdbc.sql("select count(*) from pg_indexes where indexname = 'ix_exception_records_listing'").query(Integer.class).single())
+			.as("V4 listing index kept").isEqualTo(1);
 	}
 
 	@Test
