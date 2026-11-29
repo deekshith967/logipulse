@@ -25,6 +25,11 @@ export default defineConfig([
     },
   },
   {
+    // Test helpers export functions next to components; Fast Refresh does not apply to them.
+    files: ['src/test/**', '**/*.test.{ts,tsx}'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  {
     files: ['vite.config.ts'],
     languageOptions: { globals: globals.node },
   },

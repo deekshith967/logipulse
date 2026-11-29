@@ -175,6 +175,16 @@
   peers checked. No backend change. Planned next: F2 API client and connection page, F3 app shell,
   F4-F8 pages, F9 optional key management, F10 polish and CI.
 
+- F2: API layer and API configuration page. `api/client.ts` (fetch wrapper: key only in X-API-Key,
+  typed query strings that drop empty values, problem JSON -> `ApiError`, 401 on the stored key ->
+  disconnect and clear the cache), `api/types.ts` (all endpoints, matching the Java records), key store
+  (memory + sessionStorage, never localStorage; UI sees only the key prefix), TanStack Query defaults
+  (retry once only on network/5xx). Connection page: backend health, key validated against
+  `/v1/tenant` before it is stored, tenant details, disconnect, "rejected key" notice. 26 tests (MSW
+  mock API; unexpected requests fail the test). End-to-end check against the real backend (throwaway
+  PostgreSQL 17, jar run with `-Duser.timezone=UTC`) through the Vite proxy: health, tenant, 401 problem
+  JSON, list and summary shapes, strict 400; the key never appeared in backend or Vite logs.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

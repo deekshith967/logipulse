@@ -1,8 +1,11 @@
 import { Activity, AlertTriangle, BarChart3, LayoutDashboard, Package, Settings } from 'lucide-react';
+import { AppProviders } from './app/AppProviders.tsx';
+import { useApiConnection } from './auth/connection.ts';
+import { ConnectionPage } from './features/settings/ConnectionPage.tsx';
 
 /**
- * F1 scaffold: a static preview of the application shell (dark navy sidebar, light workspace) that proves the
- * toolchain (React, TypeScript, Tailwind, icons) works. Routing, the API client and real pages follow in F2-F8.
+ * F2: the application shell preview with the API configuration page as its content. Routing and the other pages
+ * (overview, shipments, exceptions, analytics) are added in F3-F8; until then their navigation items are inactive.
  */
 const NAVIGATION = [
   { label: 'Overview', icon: LayoutDashboard },
@@ -13,6 +16,15 @@ const NAVIGATION = [
 
 export default function App() {
   return (
+    <AppProviders>
+      <Shell />
+    </AppProviders>
+  );
+}
+
+function Shell() {
+  const { isConnected, keyPrefix } = useApiConnection();
+  return (
     <div className="flex min-h-screen">
       <aside className="hidden w-60 shrink-0 flex-col bg-navy-900 text-navy-300 lg:flex" aria-label="Main navigation">
         <div className="flex items-center gap-2 px-5 py-5 text-white">
@@ -21,27 +33,26 @@ export default function App() {
         </div>
         <nav className="flex flex-1 flex-col gap-1 px-3">
           {NAVIGATION.map(({ label, icon: Icon }) => (
-            <span key={label} className="flex items-center gap-3 rounded-md px-3 py-2 text-sm">
+            <span key={label} className="flex items-center gap-3 rounded-md px-3 py-2 text-sm opacity-60" aria-disabled="true">
               <Icon aria-hidden="true" className="size-4" />
               {label}
             </span>
           ))}
         </nav>
         <div className="border-t border-navy-800 px-3 py-3">
-          <span className="flex items-center gap-3 rounded-md px-3 py-2 text-sm">
+          <span className="flex items-center gap-3 rounded-md bg-navy-800 px-3 py-2 text-sm text-white" aria-current="page">
             <Settings aria-hidden="true" className="size-4" />
             API configuration
           </span>
+          <p className="mt-3 flex items-center gap-2 px-3 text-xs">
+            <span aria-hidden="true" className={`size-2 rounded-full ${isConnected ? 'bg-green-400' : 'bg-slate-500'}`} />
+            {isConnected ? <span className="font-mono">{keyPrefix}</span> : 'Not connected'}
+          </p>
         </div>
       </aside>
 
-      <main className="flex flex-1 items-center justify-center p-6">
-        <section className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
-          <h1 className="text-2xl font-semibold tracking-tight">LogiPulse dashboard</h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Frontend scaffold (F1). The API connection, navigation and pages are built in the next steps.
-          </p>
-        </section>
+      <main className="flex-1 p-6 lg:p-8">
+        <ConnectionPage />
       </main>
     </div>
   );

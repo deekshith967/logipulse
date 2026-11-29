@@ -3,8 +3,26 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F1 scaffold**. Toolchain, design tokens and a static shell preview. The API connection,
-> navigation and pages follow in the next steps (see `docs/progress.md`).
+> Status: **F2**. Typed API client, API key handling and the API configuration page (backend health,
+> connect with a key, connected tenant, disconnect). Navigation and the other pages follow in the next steps
+> (see `docs/progress.md`).
+
+## Structure
+
+```
+src/
+  api/        client.ts (fetch wrapper), errors.ts (ApiError from problem JSON), types.ts (API types),
+              tenant.ts (endpoints), queryKeys.ts
+  auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook)
+  app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults)
+  components/ ui/ (Button, Card, Alert)
+  features/   settings/ConnectionPage.tsx
+  lib/        format.ts (dates)
+  test/       setup.ts, server.ts (MSW mock API), utils.tsx
+```
+
+Tests use [MSW](https://mswjs.io) as the mock API. Any request without a handler fails the test, which is how tests
+prove that a request was *not* sent (for example, a malformed key is rejected before calling the API).
 
 ## Stack
 
