@@ -7,9 +7,9 @@ import {
   ExceptionsPlaceholder,
   OverviewPlaceholder,
   ShipmentDetailPlaceholder,
-  ShipmentsPlaceholder,
 } from '../features/placeholders/pages.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
+import { ShipmentsPage } from '../features/shipments/ShipmentsPage.tsx';
 
 /**
  * All routes. Page URLs carry only navigation state (filters, refs, ids), never an API key. Pages that call the API
@@ -25,7 +25,7 @@ export const appRoutes: RouteObject[] = [
         element: <RequireApiKey />,
         children: [
           { path: 'overview', element: <OverviewPlaceholder /> },
-          { path: 'shipments', element: <ShipmentsPlaceholder /> },
+          { path: 'shipments', element: <ShipmentsPage /> },
           { path: 'shipments/:shipmentRef', element: <ShipmentDetailPlaceholder /> },
           { path: 'exceptions', element: <ExceptionsPlaceholder /> },
           { path: 'exceptions/:exceptionId', element: <ExceptionsPlaceholder /> },

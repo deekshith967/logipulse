@@ -1,6 +1,7 @@
 /** Display helpers. API timestamps are UTC instants; the UI shows local time with the exact UTC value on hover. */
 
 const DATE_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const NUMBER = new Intl.NumberFormat();
 
 /** Local date and time, e.g. "29 Nov 2026, 11:42"; "—" for a missing or unparsable value. */
 export function formatDateTime(iso: string | null | undefined): string {
@@ -18,4 +19,30 @@ export function formatUtc(iso: string | null | undefined): string | undefined {
   }
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? undefined : `${date.toISOString().replace('T', ' ').replace(/\.\d+Z$|Z$/, '')} UTC`;
+}
+
+export function formatNumber(value: number): string {
+  return NUMBER.format(value);
+}
+
+/** ISO instant -> value for an <input type="datetime-local"> in the viewer's time zone ("YYYY-MM-DDTHH:mm"). */
+export function toDateTimeLocal(iso: string | undefined): string {
+  if (!iso) {
+    return '';
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Value of an <input type="datetime-local"> (local time) -> ISO instant in UTC for the API; undefined when empty. */
+export function fromDateTimeLocal(value: string): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }

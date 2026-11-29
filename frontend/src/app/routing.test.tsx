@@ -8,7 +8,11 @@ import { connectedKeyStore, renderApp, TEST_API_KEY } from '../test/utils.tsx';
 const TENANT = { id: 't-1', name: 'Acme Logistics', createdAt: '2026-01-01T00:00:00Z' };
 
 function tenantOk() {
-  server.use(http.get(apiUrl('/v1/tenant'), () => HttpResponse.json(TENANT)));
+  server.use(
+    http.get(apiUrl('/v1/tenant'), () => HttpResponse.json(TENANT)),
+    // The shipments page (F4) loads its list as soon as it opens.
+    http.get(apiUrl('/v1/shipments'), () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, sort: 'createdAt,desc' })),
+  );
 }
 
 function heading() {

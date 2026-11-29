@@ -1,7 +1,7 @@
 import { useParams } from 'react-router';
 import { PlannedPage } from './PlannedPage.tsx';
 
-/** Placeholders for the pages built in F4-F8. Each replaces its placeholder in the router when it lands. */
+/** Placeholders for the pages built in F5-F8. Each replaces its placeholder in the router when it lands. */
 
 export function OverviewPlaceholder() {
   return (
@@ -10,17 +10,6 @@ export function OverviewPlaceholder() {
       description="Shipment and exception status for this tenant at a glance."
       step="F7"
       endpoints={['GET /v1/shipments/summary', 'GET /v1/exceptions', 'GET /v1/shipments']}
-    />
-  );
-}
-
-export function ShipmentsPlaceholder() {
-  return (
-    <PlannedPage
-      title="Shipments"
-      description="Filter, sort and page through this tenant's shipments."
-      step="F4"
-      endpoints={['GET /v1/shipments']}
     />
   );
 }

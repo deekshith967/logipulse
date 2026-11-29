@@ -195,6 +195,17 @@
   until F4-F8. Tests: 37 (routing, guard and return, drawer, badges, states). Mutation check: disabling
   the guard fails a test.
 
+- F4: shipments list (`/shipments`, GET /v1/shipments). Filters (state applies immediately; exact
+  reference and created/updated ranges apply with "Apply"; local time sent as UTC; a range whose start is
+  after its end is blocked before sending, like the backend), sortable headers for the six whitelisted
+  fields (aria-sort), pagination with page size, previous page kept on screen while the next loads. All
+  state lives in the page URL (1-based page) and is parsed into typed values, so invalid or unknown URL
+  values are dropped instead of triggering the API's strict 400. Empty tenant, no match (clear filters),
+  page past the end (go to last page) and error (retry) states; fewer columns on small screens. Tests: 51
+  (+14: search model and page, asserting exact query strings). Mutation check: forwarding an invalid
+  state fails two tests. End-to-end: six frontend-shaped queries (filters, sorts, paging, millisecond
+  `createdFrom`, `%2C` in `sort`) all accepted by the real backend through the Vite proxy.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

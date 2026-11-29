@@ -3,22 +3,23 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F3**. Typed API client, API key handling, the API configuration page, and the application shell:
-> routing, sidebar and mobile navigation, status badges and shared loading, empty and error states. Overview,
-> shipments, exceptions and analytics are placeholders until F4-F8 (see `docs/progress.md`).
+> Status: **F4**. API client and key handling, API configuration page, application shell (routing, sidebar,
+> mobile navigation, badges, shared states) and the **shipments list** (filters, sorting, paging). Overview,
+> shipment details, exceptions and analytics are placeholders until F5-F8 (see `docs/progress.md`).
 
 ## Structure
 
 ```
 src/
   api/        client.ts (fetch wrapper), errors.ts (ApiError from problem JSON), types.ts (API types),
-              tenant.ts (endpoints), queryKeys.ts
+              tenant.ts, shipments.ts (endpoints), queryKeys.ts
   auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook),
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              ui/ (Button, Card, Alert, Badge, PageHeader, States: loading, empty, error)
-  features/   settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F4-F8)
+              ui/ (Button, Card, Alert, Badge, DateTime, PageHeader, Pagination, States: loading, empty, error)
+  features/   shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query),
+              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F5-F8)
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -41,14 +42,16 @@ TypeScript 7 is not yet supported by typescript-eslint.
 |---|---|---|
 | `/` | redirects to `/overview` | |
 | `/overview` | Overview (F7) | yes |
-| `/shipments`, `/shipments/:shipmentRef` | Shipments, shipment details (F4, F5) | yes |
+| `/shipments` | Shipments list. Query: `state`, `shipmentRef`, `createdFrom`, `createdTo`, `updatedFrom`, `updatedTo`, `sort`, `page` (1-based), `size` | yes |
+| `/shipments/:shipmentRef` | Shipment details (F5) | yes |
 | `/exceptions`, `/exceptions/:exceptionId` | Exceptions (F6) | yes |
 | `/analytics` | Analytics (F8) | yes |
 | `/settings/connection` | API configuration | no |
 | anything else | Page not found | no |
 
 Without a key, a protected page sends you to API configuration and brings you back after connecting. URLs only
-ever contain navigation state (filters, refs, ids), never the API key.
+ever contain navigation state (filters, refs, ids), never the API key. The API rejects unknown or invalid query
+parameters, so page URLs are parsed into typed state first: unknown or invalid values are dropped, never forwarded.
 
 ## Requirements
 
