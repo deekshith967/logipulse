@@ -166,6 +166,105 @@
   Tests: 347 total (+3 shipment and +3 exception index-usage tests, +1 migration test); removing each
   index fails its test.
 
+- Phase 2 (frontend dashboard), F1: `frontend/` scaffold (see `frontend/README.md`). React 19,
+  TypeScript 6, Vite 8, Tailwind CSS 4, React Router 7, TanStack Query 5, Recharts 3, Lucide; Vitest +
+  Testing Library; ESLint with `no-console` as an error. Exact pins, each at least two weeks old;
+  React Router 7 and TypeScript 6 chosen for Node 22.14 and typescript-eslint compatibility. Vite proxies
+  `/v1` and `/actuator/health` to the backend (no CORS on the backend, so same origin is required).
+  `.npmrc` `legacy-peer-deps=true` works around an npm 10 crash on a Vitest optional peer; all required
+  peers checked. No backend change. Planned next: F2 API client and connection page, F3 app shell,
+  F4-F8 pages, F9 optional key management, F10 polish and CI.
+
+- F2: API layer and API configuration page. `api/client.ts` (fetch wrapper: key only in X-API-Key,
+  typed query strings that drop empty values, problem JSON -> `ApiError`, 401 on the stored key ->
+  disconnect and clear the cache), `api/types.ts` (all endpoints, matching the Java records), key store
+  (memory + sessionStorage, never localStorage; UI sees only the key prefix), TanStack Query defaults
+  (retry once only on network/5xx). Connection page: backend health, key validated against
+  `/v1/tenant` before it is stored, tenant details, disconnect, "rejected key" notice. 26 tests (MSW
+  mock API; unexpected requests fail the test). End-to-end check against the real backend (throwaway
+  PostgreSQL 17, jar run with `-Duser.timezone=UTC`) through the Vite proxy: health, tenant, 401 problem
+  JSON, list and summary shapes, strict 400; the key never appeared in backend or Vite logs.
+
+- F3: application shell and routing (React Router 7, `app/routes.tsx`). Navy sidebar on large screens,
+  top bar with a modal navigation drawer below 1024 px (Escape, backdrop or navigating closes it; focus
+  moves in and back), skip link, active-page marking, tenant name and key prefix in the sidebar.
+  `RequireApiKey` sends unconnected visitors to API configuration and back afterwards (path and query
+  only). Shared components: status badges (every shipment state, exception type and status, each with a
+  text label), Badge, PageHeader, loading, empty and error states (404 without retry), document titles,
+  not-found page. Overview, shipments, exceptions and analytics are placeholders naming their endpoints
+  until F4-F8. Tests: 37 (routing, guard and return, drawer, badges, states). Mutation check: disabling
+  the guard fails a test.
+
+- F4: shipments list (`/shipments`, GET /v1/shipments). Filters (state applies immediately; exact
+  reference and created/updated ranges apply with "Apply"; local time sent as UTC; a range whose start is
+  after its end is blocked before sending, like the backend), sortable headers for the six whitelisted
+  fields (aria-sort), pagination with page size, previous page kept on screen while the next loads. All
+  state lives in the page URL (1-based page) and is parsed into typed values, so invalid or unknown URL
+  values are dropped instead of triggering the API's strict 400. Empty tenant, no match (clear filters),
+  page past the end (go to last page) and error (retry) states; fewer columns on small screens. Tests: 51
+  (+14: search model and page, asserting exact query strings). Mutation check: forwarding an invalid
+  state fails two tests. End-to-end: six frontend-shaped queries (filters, sorts, paging, millisecond
+  `createdFrom`, `%2C` in `sort`) all accepted by the real backend through the Vite proxy.
+
+- F5: shipment details (`/shipments/:ref`). Header (state badge and since), facts, and tabs kept in the URL:
+  timeline (processing order, location, received time, payload as plain-text JSON on demand), time travel
+  (GET .../state?asOf=: presets for first/last event or a local time sent as UTC; `asOf` in the URL so a
+  view can be shared; state then vs now, events applied and after) and the shipment's exceptions of every
+  status. Back link restores the list's filters. Refs with `/` and the ref `summary` are loaded through the
+  exact-ref list filter (the backend returns 400 for `/v1/shipments/A%2FB`, verified end-to-end); timeline
+  and time travel are shown as unavailable for refs with `/`. Accessible tabs (arrow keys). Tests: 64 (+13).
+  Mutation check: requesting the timeline for a `/` ref fails two tests. End-to-end against the real backend:
+  detail, timeline (payload object), time travel with millisecond `Z` and `+05:30` instants, the `/` and
+  `summary` lookups and the exceptions filter all behave as the frontend expects.
+
+- F6: exception management (`/exceptions`). Status tabs (Active default, Open, Acknowledged, Resolved,
+  All), type filter and exact shipment filter, paging, all in the URL and sanitised like the shipments list;
+  a one-line reason per record from its type-specific details. Records open in a drawer at
+  `/exceptions/:id` over the same list (Escape or close returns to the filtered list): lifecycle with the
+  acting key prefixes, condition-cleared hint (records are never auto-resolved), labelled detection details
+  plus raw JSON. Acknowledge (OPEN only) and Resolve (note required, 1-1000 non-blank characters, sent
+  trimmed); the updated record shows at once and every exception list refreshes; a 409 shows the backend's
+  message and reloads the record. "View" links carry an explicit aria-label (screen-reader names otherwise
+  lost the space before visually hidden text). Tests: 76 (+12). Mutation check: dropping the blank-note
+  check fails a test. End-to-end against the real backend: the worker opened an ANOMALY record; list,
+  detail, acknowledge (twice), blank-note 400, resolve, repeated resolve 409 and acknowledge-after-resolve
+  409 all behave as the UI expects.
+- F7: overview dashboard (`/overview`). Headline tiles (shipments, in progress = non-terminal states, out for
+  delivery, needs attention = exception + delivery failed, active exceptions with the unacknowledged count),
+  each leading to its filtered list where one exists. Shipments by state as a one-hue bar list in lifecycle
+  order with figures and shares (no donut; colour validated, figures printed so the list is its own text
+  equivalent); active exceptions by type; latest five active exceptions and five most recently updated
+  shipments. Every figure comes from existing endpoints (`/v1/shipments/summary`; counts are list requests
+  with size=1). Refreshes every minute and on demand; an empty tenant gets empty states, not empty charts.
+  Failure handling uses TanStack Query's own state, no copy of the data: a request that never loaded
+  (`isLoadingError`) shows its error in its card with "Retry section" (accessible name "Retry section:
+  <card>", retries that request only), and tiles fed by it read "Not available right now"; the active and
+  unacknowledged counts, which have no card, are named in a page notice instead. A request that loaded before
+  and then fails to refresh (`isRefetchError`) keeps its last data on screen, its tiles carry a small "Stale"
+  marker, and the notice lists those sections with the time of their data (grouped by time; "everything
+  shown is from ..." when all are stale), gives one reason and "Refresh all figures" (all eight requests).
+  The notice is a labelled region; screen readers hear only its headline, through a polite role="status"
+  region that is always mounted and changes only when the kind of problem changes, not on each further
+  failure. The header shows the oldest data time on the page, so stale figures never look freshly updated.
+  The Refresh button shows only manual refreshes: busy (disabled, spinner, aria-busy) until all eight
+  refetches settle, no overlapping rounds; the automatic one-minute refresh runs silently. The interval
+  test drives the real timer (only setInterval faked, public APIs only) instead of reading
+  `query.observers`.
+  Visual review at 1440 px and 375 px against a seeded backend (plus an empty tenant and a stopped backend)
+  found and fixed: bar tracks of unequal length per row (now one shared grid via subgrid), zero rows below
+  4.5:1 contrast, exception summaries and long references cut off, a wrapping "All shipments" link, five
+  stacked tiles filling the first phone screen (now two columns), and a Stale marker that wrapped tile labels
+  on phones (now beside the figure). With the real timer and a stopped backend: data stays, the announcement
+  changed once while all eight requests failed, all five tiles were marked Stale, Refresh never looked busy;
+  on a first-load failure tiles were unavailable, not stale. Also fixed a race in a routing test (the
+  shipments request could land after cleanup and fail the next test; about 1 in 7 full runs).
+  Tests: 89 (+13). Mutation checks, each failing a test: counting terminal instead of non-terminal states;
+  errors taking precedence over retained data; the spinner following automatic refreshes; hiding the
+  isolated count failures; no Stale marker on summary tiles; an announcement that changes with each stale
+  section; a card retry that refreshes everything; a 30 s or 90 s interval. End-to-end against the real
+  backend with four seeded shipments and an ANOMALY record: the summary, all six exception counts and both
+  recent lists return what the page expects; the summary without a key is 401; the key never appears in logs.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.
