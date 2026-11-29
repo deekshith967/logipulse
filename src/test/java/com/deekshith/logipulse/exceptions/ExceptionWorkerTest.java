@@ -468,19 +468,23 @@ class ExceptionWorkerTest extends PostgresIntegrationTest {
 		assertThat(row("OK-4").evaluatedEventCount()).isEqualTo(1);
 	}
 
+	/**
+	 * Step 10 (C3): consecutive row-specific failures no longer abort the cycle (that let a block of broken
+	 * shipments starve healthy ones). Infrastructure failures still abort: see ExceptionRetryPolicyTest.
+	 */
 	@Test
-	void theCycleAbortsAfterThreeConsecutiveFailures() {
+	void consecutiveRowSpecificFailuresDoNotAbortTheCycle() {
 		for (int i = 0; i < 4; i++) {
 			ingest(ev("FAIL-A" + i, "PICKED_UP", T0), ev("FAIL-A" + i, "LABEL_CREATED", T0.plusSeconds(60)));
 		}
 		ExceptionWorker.RunResult result = worker.runOnce();
-		assertThat(result.failed()).isEqualTo(3);
-		assertThat(result.aborted()).isTrue();
+		assertThat(result.failed()).isEqualTo(4);
+		assertThat(result.aborted()).isFalse();
 		List<Integer> attempts = jdbc.sql("""
 				select c.attempts from exception_checks c join shipments s on s.tenant_id = c.tenant_id and s.id = c.shipment_id
 				 where c.tenant_id = :t and s.shipment_ref like 'FAIL-A%' order by c.attempts
 				""").param("t", tenant).query(Integer.class).list();
-		assertThat(attempts).containsExactly(0, 1, 1, 1);
+		assertThat(attempts).containsExactly(1, 1, 1, 1);
 	}
 
 	@Test

@@ -18,6 +18,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * logipulse.exceptions.worker.enabled=true          # false in the "it" test profile
  * logipulse.exceptions.worker.fixed-delay=PT60S
  * logipulse.exceptions.worker.batch-size=100
+ * logipulse.exceptions.worker.max-attempts=5        # row-specific failures before a check is parked
  * logipulse.exceptions.reconciliation.cron=0 0 3 * * *   # UTC
  * logipulse.exceptions.reconciliation.on-startup=true
  * logipulse.exceptions.reconciliation.batch-size=1000
@@ -74,6 +75,8 @@ public class ExceptionProperties {
 
 		private int batchSize = 100;
 
+		private int maxAttempts = 5;
+
 		public boolean isEnabled() {
 			return enabled;
 		}
@@ -99,6 +102,17 @@ public class ExceptionProperties {
 				throw new IllegalArgumentException("worker.batch-size must be >= 1");
 			}
 			this.batchSize = batchSize;
+		}
+
+		public int getMaxAttempts() {
+			return maxAttempts;
+		}
+
+		public void setMaxAttempts(int maxAttempts) {
+			if (maxAttempts < 1) {
+				throw new IllegalArgumentException("worker.max-attempts must be >= 1");
+			}
+			this.maxAttempts = maxAttempts;
 		}
 
 	}

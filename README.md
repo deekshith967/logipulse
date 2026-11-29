@@ -35,7 +35,7 @@ LogiPulse treats the event log as the source of truth:
 - **Exception management**: STALLED, LATE and ANOMALY detection by a concurrent-safe worker
   (`FOR UPDATE SKIP LOCKED`), one record per episode, explicit acknowledge / resolve lifecycle, never
   auto-resolved.
-- **Quality**: 304 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
+- **Quality**: 320 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
   tests, concurrency tests and mutation checks; GitHub Actions CI.
 
 ## Architecture
@@ -290,8 +290,23 @@ OUT_FOR_DELIVERY, 24h EXCEPTION, 120h RETURNING; LATE grace 60 min. All configur
 - **No alert floods**: at most one active STALLED and one active LATE per shipment; a resolved episode is
   never reopened; a new episode blocked by an active record opens after that record is resolved.
 - **Scheduling**: ingestion and resolution enqueue shipments; each queue row is due at the next time a rule
-  could fire; failed evaluations retry with exponential backoff (max 60 min) without losing newer
-  requests; a reconciliation sweep runs daily (03:00 UTC) and at startup.
+  could fire; a reconciliation sweep runs daily (03:00 UTC) and at startup.
+- **Failures**: a shipment whose evaluation fails is retried with exponential backoff (2, 4, 8, 16 minutes)
+  without blocking other shipments, and is **parked** after `logipulse.exceptions.worker.max-attempts`
+  (default 5) failures. Database or connection problems charge no attempts; the worker stops the cycle after
+  3 of them in a row and tries again on the next one. New events for a parked shipment retry it with a
+  fresh budget; the sweep never retries parked shipments.
+
+**Operations: parked exception checks.** Each parked shipment is logged once at ERROR level ("parked after
+N failed attempts", with tenant and shipment ids). To list them, and to re-queue one after fixing the cause:
+
+```sql
+SELECT tenant_id, shipment_id, shipment_ref, attempts, last_attempt_at, last_error
+  FROM exception_checks WHERE due_at IS NULL AND attempts > 0 ORDER BY last_attempt_at;
+
+UPDATE exception_checks SET due_at = now(), attempts = 0, generation = generation + 1
+ WHERE tenant_id = '<tenant id>' AND shipment_id = '<shipment id>';
+```
 
 ## Running the tests
 

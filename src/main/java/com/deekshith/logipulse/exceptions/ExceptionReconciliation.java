@@ -24,6 +24,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>it was evaluated with an older {@link ExceptionRules#RULES_VERSION};</li>
  * <li>it is non-terminal (time-based rules depend on configurable thresholds).</li>
  * </ol>
+ * (b) to (d) apply only to rows that are not in failure handling ({@code attempts = 0}). A row backing off
+ * after a failure already has its retry scheduled, and a row parked after {@code worker.max-attempts}
+ * failures ({@code due_at IS NULL AND attempts > 0}) is never retried by the sweep: otherwise every startup
+ * and every 03:00 run would retry all broken shipments at once. New events, a resolution or a manual
+ * re-queue make such a row due again.
  * Keyset batches over {@code (tenant_id, id)} (prefix of the unique shipments index), one transaction per
  * batch, rows written one at a time in {@code (tenant_id, shipment_id)} order, never waiting on a locked
  * queue row. A crash resumes on the next run; fully evaluated terminal shipments are never re-enqueued.
@@ -89,9 +94,10 @@ public class ExceptionReconciliation {
 					 where (s.tenant_id, s.id) > (:afterTenant, :afterShipment)""" + tenantFilter + """
 
 					   and ( c.shipment_id is null
-					      or c.evaluated_event_count is null or c.evaluated_event_count < s.event_count
-					      or c.evaluated_rules_version < :rulesVersion
-					      or s.state not in ('DELIVERED', 'RETURNED', 'CANCELLED') )
+					      or ( c.attempts = 0
+					       and ( c.evaluated_event_count is null or c.evaluated_event_count < s.event_count
+					          or c.evaluated_rules_version < :rulesVersion
+					          or s.state not in ('DELIVERED', 'RETURNED', 'CANCELLED') ) ) )
 					 order by s.tenant_id, s.id
 					 limit :limit
 					""");

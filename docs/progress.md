@@ -122,6 +122,24 @@
   (overview, features, architecture with Mermaid diagram, setup, API examples, replay, exceptions,
   limitations). design.md and progress.md reviewed against the implementation.
 
+- Final engineering audit follow-ups. C1: `POST /v1/events` reads the body with a hard 1 MiB cap
+  (413 for a declared oversized `Content-Length` without reading it; chunked bodies stop at the cap
+  + 1 byte); README corrected (JUnit 6; idempotent replay is semantically, not byte-for-byte,
+  identical). Tests: 304 total.
+
+- Step 10: exception worker retry policy (audit C3, design.md section 13). Failures are classified
+  as infrastructure (no claim, connection/resource/transaction errors, SQLState classes 08/53/57/58,
+  a failed Tx B) or row-specific (everything else after a claim). Row-specific failures no longer
+  abort the cycle; they back off and park the row (`due_at` NULL, `attempts > 0`) at
+  `worker.max-attempts` (default 5). Infrastructure failures charge no attempt, defer the row by
+  2 minutes and still abort after 3 in a row. New events reset the budget; a resolution gives one
+  more attempt; the sweep leaves rows with `attempts > 0` alone. `last_error` and logs keep only the
+  class, SQLState and first message line. No migration or dependency (new test-only repeatable
+  script `R__test_controlled_worker_failure`). Tests: 320 total (+12 retry-policy integration,
+  +3 classification, +1 property; the former "aborts after three consecutive failures" test now
+  asserts that row failures do not abort). Mutation checks (old abort rule, never parking, no
+  sweep guard, no infrastructure classification) each caught.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

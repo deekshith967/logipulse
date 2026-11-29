@@ -293,11 +293,13 @@ skew between instances, a resolve on an instance whose clock is behind the worke
   with `ON CONFLICT DO NOTHING`, set `condition_cleared_at` once, then reschedule/park with the watermark
   (success also resets attempts and last_error). On failure Tx A is rolled back and Tx B
   (`recordFailure`) writes attempts / last_attempt_at / last_error / backoff `min(2^attempt min, 60 min)`
-  only if the generation is unchanged. Each shipment is tried once per cycle; the cycle aborts after 3
-  consecutive failures. A mismatch between the persisted event_count and the event log is logged as a
-  warning (rules use the event log, so the result is still correct).
+  only if the generation is unchanged. Each shipment is tried once per cycle. A mismatch between the
+  persisted event_count and the event log is logged as a warning (rules use the event log, so the result
+  is still correct). *Superseded in Step 10:* the original "abort after 3 consecutive failures of any kind"
+  and the unbounded hourly retries were replaced by the retry policy in section 13.
 - **Reconciliation** (`ExceptionReconciliation.sweep`): the section-7 conditions (a)-(d), keyset batches
-  of `reconciliation.batch-size` over `(tenant_id, id)`, `enqueueWithoutWaiting` per row.
+  of `reconciliation.batch-size` over `(tenant_id, id)`, `enqueueWithoutWaiting` per row. Since Step 10
+  it leaves rows in failure handling (`attempts > 0`) alone (section 13).
 - **Scheduling** (`ExceptionSchedulingConfiguration`): `@Scheduled(fixedDelay)` worker, cron sweep in UTC,
   sweep on `ApplicationReadyEvent`; disabled when `logipulse.exceptions.worker.enabled=false` (the `it`
   test profile and the one-shot `bootstrap` profile, whose process must exit after the runner).
@@ -426,3 +428,72 @@ Cost: one shipment lookup plus one read of the shipment's events per call (no ca
 | I6 | Stored projection = `derive(all stored events)` after concurrent ingestion (integration tests) |
 | I7 | Same time/type/location with different payloads stay distinct, in stable order |
 | I8-I10 | Never CANCELLED; RETURNING ⇒ `returnInitiated`; `ignored <= count`; `state_since` null iff PENDING |
+
+## 13. Exception worker retry policy (Step 10)
+
+Fixes audit finding C3: every failure counted toward "abort the cycle after 3 consecutive failures",
+claims are ordered by `due_at`, retries were unbounded (hourly forever) and the reconciliation sweep pulled
+backed-off rows forward to now. A block of about 180 or more contiguous, persistently failing rows could
+therefore keep the head of the queue and starve every healthy shipment behind it. No migration: the policy
+uses the existing `attempts`, `due_at`, `last_error` and `last_attempt_at` columns.
+
+### Failure classification (`ExceptionWorker.classify`)
+| Kind | What | Examples |
+|---|---|---|
+| Infrastructure | no claim (connection or claim failure); a `TransactionException`, `TransientDataAccessException`, `RecoverableDataAccessException` or `DataAccessResourceFailureException`; a JDBC transient, recoverable or connection exception; an SQLState of class 08, 53, 57 or 58 anywhere in the cause chain; a failed Tx B | pool exhausted, connection reset, admin shutdown, too many connections, failed commit |
+| Row-specific | anything else that fails after a successful claim | `StoredEventIntegrityException`, constraint violations, rule or serialization errors, trigger errors (`P0001`) |
+
+A misclassified infrastructure failure usually also fails Tx B, which then counts as infrastructure.
+
+### Policy
+- **Row-specific failure**: Tx B charges an attempt (`attempts + 1`, `last_error`, `last_attempt_at`) and
+  reschedules with `min(2^attempt min, 60 min)`, or, when `attempts + 1 >= worker.max-attempts`
+  (default 5: retries after 2, 4, 8 and 16 minutes, about 30 minutes in total), **parks** the row
+  (`due_at` NULL) and logs one ERROR line. The cycle continues with other rows and the infrastructure
+  counter is reset (Tx B worked, so the database is healthy).
+- **Infrastructure failure**: no attempt is charged, so an outage never parks healthy shipments. If there is
+  a claim, Tx B only defers the row to `greatest(due_at, now + 2 min)` with `last_error`, so even a
+  misclassified row cannot stay at the head of the queue. The cycle aborts after 3 consecutive
+  infrastructure failures (a success or a recorded row failure resets the count).
+- Every bookkeeping write still requires the generation captured at claim time; a newer request from
+  ingestion, a resolution, the sweep or another worker wins (also over parking).
+- A successful evaluation is unchanged and resets `attempts` to 0 and `last_error` to NULL.
+- `last_error` and the log lines contain the exception class, the SQLState and the first line of the
+  most specific message (for database errors the server's primary message: no SQL text and no
+  `Detail:` lines, which can quote row values). Stack traces are logged at DEBUG only. Never payloads or keys.
+
+### Parked rows
+- Identification: `due_at IS NULL AND attempts > 0`. This is unambiguous because a successful evaluation
+  always sets `attempts = 0`, so a row parked after a successful evaluation (no next deadline) has `attempts = 0`.
+- Recovery:
+  - **new events**: due now, `attempts = 0`, a fresh budget (new data may fix the problem);
+  - **a resolution**: due now, attempts kept, so one more attempt; parked again if it fails;
+  - **manual re-queue** by an operator after fixing the cause:
+    `UPDATE exception_checks SET due_at = now(), attempts = 0, generation = generation + 1 WHERE tenant_id = ? AND shipment_id = ?`.
+- **Reconciliation** (daily and at startup) never touches a row with `attempts > 0`, neither parked nor
+  backing off: the guard is in the candidate query and in the sweep's UPDATE (race-safe). Missing rows
+  are still inserted. This prevents a retry storm of every broken shipment at each startup and 03:00 run.
+
+### Verification
+`ExceptionRetryPolicyTest` (12, PostgreSQL 17; failures injected per shipment ref and SQLState through
+the test-only `test_worker_failures` table and a trigger on the completion write) covers:
+- one failing row and 150 failing rows (more than a batch) ahead of healthy rows;
+- parking at the threshold, and no automatic retries afterwards;
+- recovery through a new event, and one more attempt through a resolution;
+- the generation guard during the final attempt, and stale park or defer writes;
+- infrastructure aborts without charging attempts;
+- the success reset;
+- 4 concurrent workers charging each failing row exactly once;
+- the sweep leaving parked and backing-off rows alone.
+
+`ExceptionFailureClassificationTest` (3) covers classification and message sanitising. Mutation checks
+(the old abort rule, never parking, no sweep guard, every failure treated as row-specific) are each caught.
+
+### Known limitations
+- A bad deploy that makes every evaluation fail parks rows within about 30 minutes. It is noisy (one ERROR
+  line per parked row) and recoverable (new events or the manual re-queue), but not automatic.
+- A row that fails persistently with an infrastructure-classified error is deferred every 2 minutes and
+  never parked. This is not reachable today: no statement or lock timeout is configured and the worker
+  never waits on locks.
+- The worker still drains one batch per cycle (audit C2), and the sweep still re-enqueues every healthy
+  non-terminal shipment with due now (C4).

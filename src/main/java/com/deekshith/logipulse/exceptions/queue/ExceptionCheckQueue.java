@@ -72,7 +72,9 @@ public class ExceptionCheckQueue {
 	/**
 	 * Reconciliation sweep: like {@link #enqueue} but never waits. A missing row is inserted
 	 * ({@code ON CONFLICT DO NOTHING}); an existing row is updated only if not locked by someone else
-	 * (a locked row is being enqueued or evaluated right now anyway).
+	 * (a locked row is being enqueued or evaluated right now anyway) and only if it is not in failure
+	 * handling ({@code attempts = 0}): a row backing off already has its retry scheduled, and a row parked
+	 * after failures must not be retried by every sweep. New events, a resolution or an operator re-queue it.
 	 */
 	public void enqueueWithoutWaiting(UUID tenantId, ShipmentKey shipment, Instant now) {
 		int inserted = jdbc.sql("""
@@ -88,7 +90,7 @@ public class ExceptionCheckQueue {
 					   set due_at = least(due_at, :now), generation = generation + 1
 					 where (tenant_id, shipment_id) in (
 					       select tenant_id, shipment_id from exception_checks
-					        where tenant_id = :t and shipment_id = :s
+					        where tenant_id = :t and shipment_id = :s and attempts = 0
 					          for update skip locked)
 					""").param("t", tenantId).param("s", shipment.shipmentId()).param("now", utc(now)).update();
 		}
@@ -146,22 +148,47 @@ public class ExceptionCheckQueue {
 	}
 
 	/**
-	 * Retry bookkeeping, in its own transaction after the evaluation transaction rolled back. Applies only
-	 * if the generation still equals the one captured at claim time; otherwise someone (ingestion,
-	 * resolution, the sweep, another worker) changed the row and their newer request wins.
+	 * Row-specific failure bookkeeping, in its own transaction after the evaluation transaction rolled back:
+	 * charges an attempt and reschedules at {@code retryAt}, or parks the row when {@code retryAt} is null
+	 * (parked after failures: {@code due_at IS NULL AND attempts > 0}; a successful evaluation always resets
+	 * attempts to 0). Applies only if the generation still equals the one captured at claim time; otherwise
+	 * someone (ingestion, resolution, the sweep, another worker) changed the row and their newer request wins.
 	 *
 	 * @return true if the bookkeeping was written
 	 */
 	public boolean recordFailure(Claim claim, Instant now, String error, Instant retryAt) {
 		return jdbc.sql("""
 				update exception_checks
-				   set attempts = attempts + 1, last_attempt_at = :now, last_error = :error, due_at = :retryAt,
-				       generation = generation + 1
+				   set attempts = attempts + 1, last_attempt_at = :now, last_error = :error,
+				       due_at = cast(:retryAt as timestamptz), generation = generation + 1
 				 where tenant_id = :t and shipment_id = :s and generation = :g
 				""")
 			.param("now", utc(now))
 			.param("error", error)
 			.param("retryAt", utc(retryAt))
+			.param("t", claim.tenantId())
+			.param("s", claim.shipmentId())
+			.param("g", claim.generation())
+			.update() == 1;
+	}
+
+	/**
+	 * Infrastructure failure bookkeeping (same transaction rules as {@link #recordFailure}): the row is not
+	 * charged an attempt, it is only moved to no earlier than {@code deferUntil} so it cannot stay at the
+	 * head of the queue, with the error recorded.
+	 *
+	 * @return true if the bookkeeping was written
+	 */
+	public boolean deferAfterInfrastructureFailure(Claim claim, Instant now, String error, Instant deferUntil) {
+		return jdbc.sql("""
+				update exception_checks
+				   set last_attempt_at = :now, last_error = :error, due_at = greatest(due_at, :until),
+				       generation = generation + 1
+				 where tenant_id = :t and shipment_id = :s and generation = :g
+				""")
+			.param("now", utc(now))
+			.param("error", error)
+			.param("until", utc(deferUntil))
 			.param("t", claim.tenantId())
 			.param("s", claim.shipmentId())
 			.param("g", claim.generation())

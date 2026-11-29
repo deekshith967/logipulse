@@ -53,6 +53,14 @@ class ExceptionPropertiesTest {
 	}
 
 	@Test
+	void maxAttemptsDefaultsToFiveAndMustBePositive() {
+		assertThat(bind(Map.of()).getWorker().getMaxAttempts()).isEqualTo(5);
+		assertThat(bind(Map.of("logipulse.exceptions.worker.max-attempts", "8")).getWorker().getMaxAttempts()).isEqualTo(8);
+		assertThatThrownBy(() -> bind(Map.of("logipulse.exceptions.worker.max-attempts", "0"))).rootCause()
+			.hasMessageContaining("worker.max-attempts must be >= 1");
+	}
+
+	@Test
 	void backoffIsExponentialAndCapped() {
 		assertThat(ExceptionWorker.backoff(1)).isEqualTo(Duration.ofMinutes(2));
 		assertThat(ExceptionWorker.backoff(2)).isEqualTo(Duration.ofMinutes(4));

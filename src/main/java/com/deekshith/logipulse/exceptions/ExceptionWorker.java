@@ -11,6 +11,10 @@ import com.deekshith.logipulse.exceptions.rules.ExceptionRules;
 import com.deekshith.logipulse.exceptions.rules.ExceptionThresholds;
 import com.deekshith.logipulse.exceptions.rules.IdentifiedEvent;
 import com.deekshith.logipulse.shipment.ShipmentRepository;
+import java.sql.SQLException;
+import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,9 +26,13 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,12 +49,22 @@ import tools.jackson.databind.json.JsonMapper;
  * authoritative), set condition_cleared_at once where a condition ended.</li>
  * <li>Reschedule or park the row, write the watermark, increment the generation.</li>
  * </ol>
- * <h2>Tx B (retry bookkeeping; separate transaction)</h2>
- * Runs only after Tx A was rolled back (TransactionTemplate rolls back before rethrowing). Writes
- * attempts, last_attempt_at, last_error and a backoff due_at <b>only if the generation is unchanged</b>;
- * if ingestion, a resolution, the sweep or another worker changed the row meanwhile, their newer request
- * wins. If Tx B itself fails, nothing persists, the row keeps its old state and is not claimed again in
- * this cycle; the cycle aborts after {@value #MAX_CONSECUTIVE_FAILURES} consecutive failures.
+ * <h2>Tx B (failure bookkeeping; separate transaction)</h2>
+ * Runs only after Tx A was rolled back (TransactionTemplate rolls back before rethrowing) and writes
+ * <b>only if the generation is unchanged</b>; if ingestion, a resolution, the sweep or another worker
+ * changed the row meanwhile, their newer request wins. What it writes depends on {@link #classify}:
+ * <ul>
+ * <li><b>Row-specific failure</b> (the shipment's own data or its evaluation failed): the row is charged
+ * an attempt and backs off ({@link #backoff}), or is <b>parked</b> ({@code due_at} NULL, attempts &gt; 0,
+ * last_error kept) once it reaches {@code worker.max-attempts}. The cycle continues with other rows.</li>
+ * <li><b>Infrastructure failure</b> (no claim, connection or resource errors, transaction failures): the
+ * row is only deferred by {@link #INFRASTRUCTURE_DEFER}, attempts unchanged, so an outage never parks
+ * healthy shipments. The cycle aborts after {@value #MAX_CONSECUTIVE_INFRA_FAILURES} consecutive
+ * infrastructure failures. A failed Tx B also counts as one (the database is not healthy).</li>
+ * </ul>
+ * A row is never claimed twice in one cycle. A parked row is evaluated again only after new events
+ * (attempts reset), a resolution (one more attempt) or a manual re-queue; the reconciliation sweep leaves
+ * rows with attempts &gt; 0 alone.
  * <p>
  * The worker never waits on queue or shipment rows, so it cannot deadlock with ingestion or the
  * lifecycle API. It only opens records and never changes their status (no automatic resolution).
@@ -56,11 +74,24 @@ public class ExceptionWorker {
 
 	private static final Logger log = LoggerFactory.getLogger(ExceptionWorker.class);
 
-	static final int MAX_CONSECUTIVE_FAILURES = 3;
-
-	static final int ERROR_LOG_FROM_ATTEMPT = 5;
+	static final int MAX_CONSECUTIVE_INFRA_FAILURES = 3;
 
 	static final Duration MAX_BACKOFF = Duration.ofMinutes(60);
+
+	static final Duration INFRASTRUCTURE_DEFER = Duration.ofMinutes(2);
+
+	/** SQLState classes that mean the database or the connection, not the row: 08, 53, 57, 58. */
+	private static final Set<String> INFRASTRUCTURE_SQLSTATE_CLASSES = Set.of("08", "53", "57", "58");
+
+	/** How a failure is handled: see the class documentation. */
+	enum FailureKind {
+		INFRASTRUCTURE, ROW
+	}
+
+	/** What Tx B did. */
+	private enum Bookkeeping {
+		RESCHEDULED, PARKED, DEFERRED, SUPERSEDED, FAILED
+	}
 
 	private final ExceptionCheckQueue queue;
 
@@ -105,7 +136,8 @@ public class ExceptionWorker {
 	}
 
 	/** Totals of one cycle. */
-	public record RunResult(int evaluated, int skipped, int failed, int opened, int cleared, boolean aborted) {
+	public record RunResult(int evaluated, int skipped, int failed, int opened, int cleared, int parked, int deferred,
+			boolean aborted) {
 	}
 
 	private record Step(boolean claimed, boolean skipped, int opened, int cleared) {
@@ -122,7 +154,9 @@ public class ExceptionWorker {
 		int failed = 0;
 		int opened = 0;
 		int cleared = 0;
-		int consecutiveFailures = 0;
+		int parked = 0;
+		int deferred = 0;
+		int consecutiveInfraFailures = 0;
 		boolean aborted = false;
 		for (int i = 0; i < properties.getWorker().getBatchSize(); i++) {
 			AtomicReference<Claim> claimed = new AtomicReference<>();
@@ -131,7 +165,7 @@ public class ExceptionWorker {
 				if (step == null || !step.claimed()) {
 					break;
 				}
-				consecutiveFailures = 0;
+				consecutiveInfraFailures = 0;
 				if (step.skipped()) {
 					skipped++;
 				}
@@ -144,22 +178,31 @@ public class ExceptionWorker {
 			catch (RuntimeException failure) {
 				// Tx A has been rolled back at this point: none of its writes persist, its locks are released.
 				failed++;
-				consecutiveFailures++;
 				Claim claim = claimed.get();
-				if (claim != null) {
-					handleFailure(claim, failure);
+				boolean infrastructure;
+				if (claim == null) {
+					log.error("Exception worker could not claim work: {}", describe(failure));
+					log.debug("Claim failure", failure);
+					infrastructure = true;
 				}
 				else {
-					log.error("Exception worker could not claim work", failure);
+					FailureKind kind = classify(failure);
+					Bookkeeping outcome = handleFailure(claim, kind, failure);
+					parked += outcome == Bookkeeping.PARKED ? 1 : 0;
+					deferred += outcome == Bookkeeping.DEFERRED ? 1 : 0;
+					infrastructure = kind == FailureKind.INFRASTRUCTURE || outcome == Bookkeeping.FAILED;
 				}
-				if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+				if (!infrastructure) {
+					consecutiveInfraFailures = 0; // Tx B worked: the database is healthy, only this row is broken
+				}
+				else if (++consecutiveInfraFailures >= MAX_CONSECUTIVE_INFRA_FAILURES) {
 					aborted = true;
-					log.error("Exception worker cycle aborted after {} consecutive failures", consecutiveFailures);
+					log.error("Exception worker cycle aborted after {} consecutive infrastructure failures", consecutiveInfraFailures);
 					break;
 				}
 			}
 		}
-		return new RunResult(evaluated, skipped, failed, opened, cleared, aborted);
+		return new RunResult(evaluated, skipped, failed, opened, cleared, parked, deferred, aborted);
 	}
 
 	private Step evaluateNext(Set<String> tried, AtomicReference<Claim> claimed) {
@@ -213,32 +256,75 @@ public class ExceptionWorker {
 		return new Step(true, false, opened, cleared);
 	}
 
-	private void handleFailure(Claim claim, RuntimeException failure) {
+	private Bookkeeping handleFailure(Claim claim, FailureKind kind, RuntimeException failure) {
+		String error = describe(failure);
+		log.debug("Exception evaluation failure for shipment {}", claim.shipmentId(), failure);
 		int attempt = claim.attempts() + 1;
-		boolean severe = failure instanceof StoredEventIntegrityException || attempt >= ERROR_LOG_FROM_ATTEMPT;
-		if (severe) {
-			log.error("Exception evaluation failed for shipment {} (tenant {}), attempt {}", claim.shipmentId(),
-					claim.tenantId(), attempt, failure);
+		int maxAttempts = properties.getWorker().getMaxAttempts();
+		boolean park = kind == FailureKind.ROW && attempt >= maxAttempts;
+		if (kind == FailureKind.INFRASTRUCTURE) {
+			log.warn("Exception evaluation for shipment {} (tenant {}) hit an infrastructure failure, deferring: {}",
+					claim.shipmentId(), claim.tenantId(), error);
 		}
-		else {
-			log.warn("Exception evaluation failed for shipment {} (tenant {}), attempt {}: {}", claim.shipmentId(),
-					claim.tenantId(), attempt, describe(failure));
+		else if (!park && failure instanceof StoredEventIntegrityException) {
+			log.error("Exception evaluation failed for shipment {} (tenant {}), attempt {} of {}: {}", claim.shipmentId(),
+					claim.tenantId(), attempt, maxAttempts, error);
+		}
+		else if (!park) {
+			log.warn("Exception evaluation failed for shipment {} (tenant {}), attempt {} of {}: {}", claim.shipmentId(),
+					claim.tenantId(), attempt, maxAttempts, error);
 		}
 		beforeRetryBookkeeping.run();
 		try {
 			Boolean written = tx.execute(status -> {
 				Instant now = clock.instant();
-				return queue.recordFailure(claim, now, describe(failure), now.plus(backoff(attempt)));
+				if (kind == FailureKind.INFRASTRUCTURE) {
+					return queue.deferAfterInfrastructureFailure(claim, now, error, now.plus(INFRASTRUCTURE_DEFER));
+				}
+				return queue.recordFailure(claim, now, error, park ? null : now.plus(backoff(attempt)));
 			});
 			if (!Boolean.TRUE.equals(written)) {
-				log.info("Retry bookkeeping for shipment {} skipped: the queue row changed since it was claimed",
+				log.info("Failure bookkeeping for shipment {} skipped: the queue row changed since it was claimed",
 						claim.shipmentId());
+				return Bookkeeping.SUPERSEDED;
 			}
+			if (park) {
+				log.error("Exception check for shipment {} (tenant {}) parked after {} failed attempts: {}. It is evaluated "
+						+ "again after new events, a resolution or a manual re-queue", claim.shipmentId(), claim.tenantId(),
+						attempt, error);
+				return Bookkeeping.PARKED;
+			}
+			return kind == FailureKind.INFRASTRUCTURE ? Bookkeeping.DEFERRED : Bookkeeping.RESCHEDULED;
 		}
 		catch (RuntimeException bookkeepingFailure) {
-			log.error("Retry bookkeeping failed for shipment {}; the row keeps its previous state", claim.shipmentId(),
-					bookkeepingFailure);
+			log.error("Failure bookkeeping failed for shipment {}; the row keeps its previous state: {}", claim.shipmentId(),
+					describe(bookkeepingFailure));
+			log.debug("Bookkeeping failure", bookkeepingFailure);
+			return Bookkeeping.FAILED;
 		}
+	}
+
+	/**
+	 * Infrastructure: a transaction-infrastructure, transient, recoverable or resource-failure exception, or an
+	 * SQLState of class 08 (connection), 53 (insufficient resources), 57 (operator intervention, e.g. shutdown)
+	 * or 58 (system error) anywhere in the cause chain. Everything else that fails after a successful claim
+	 * (stored-event integrity, constraint violations, rule or serialization errors) is row-specific.
+	 */
+	static FailureKind classify(Throwable failure) {
+		int depth = 0;
+		for (Throwable t = failure; t != null && depth < 32; t = t.getCause(), depth++) {
+			if (t instanceof TransactionException || t instanceof TransientDataAccessException
+					|| t instanceof RecoverableDataAccessException || t instanceof DataAccessResourceFailureException
+					|| t instanceof SQLTransientException || t instanceof SQLRecoverableException
+					|| t instanceof SQLNonTransientConnectionException) {
+				return FailureKind.INFRASTRUCTURE;
+			}
+			if (t instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState().length() >= 2
+					&& INFRASTRUCTURE_SQLSTATE_CLASSES.contains(sql.getSQLState().substring(0, 2))) {
+				return FailureKind.INFRASTRUCTURE;
+			}
+		}
+		return FailureKind.ROW;
 	}
 
 	/** min(2^attempt minutes, 60 minutes). */
@@ -250,9 +336,23 @@ public class ExceptionWorker {
 		return d.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : d;
 	}
 
-	/** Class and message only (never payloads), truncated to the column size. */
+	/**
+	 * Class, SQLState and the first line of the most specific message, truncated to the column size. For a
+	 * database error that is the server's primary message only: the SQL text and the server's Detail lines
+	 * (which can quote row values, e.g. "Failing row contains ...") are dropped. Never payloads or keys.
+	 */
 	static String describe(Throwable failure) {
-		String text = failure.getClass().getSimpleName() + ": " + failure.getMessage();
+		SQLException sql = null;
+		int depth = 0;
+		for (Throwable t = failure; t != null && depth < 32; t = t.getCause(), depth++) {
+			if (t instanceof SQLException e) {
+				sql = e;
+			}
+		}
+		String message = sql != null ? sql.getMessage() : failure.getMessage();
+		String firstLine = message == null ? "" : message.lines().findFirst().orElse("").strip();
+		String state = sql != null && sql.getSQLState() != null ? " [" + sql.getSQLState() + "]" : "";
+		String text = failure.getClass().getSimpleName() + state + ": " + firstLine;
 		return text.length() <= 500 ? text : text.substring(0, 500);
 	}
 
