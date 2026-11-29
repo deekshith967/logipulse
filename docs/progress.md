@@ -229,6 +229,41 @@
   check fails a test. End-to-end against the real backend: the worker opened an ANOMALY record; list,
   detail, acknowledge (twice), blank-note 400, resolve, repeated resolve 409 and acknowledge-after-resolve
   409 all behave as the UI expects.
+- F7: overview dashboard (`/overview`). Headline tiles (shipments, in progress = non-terminal states, out for
+  delivery, needs attention = exception + delivery failed, active exceptions with the unacknowledged count),
+  each leading to its filtered list where one exists. Shipments by state as a one-hue bar list in lifecycle
+  order with figures and shares (no donut; colour validated, figures printed so the list is its own text
+  equivalent); active exceptions by type; latest five active exceptions and five most recently updated
+  shipments. Every figure comes from existing endpoints (`/v1/shipments/summary`; counts are list requests
+  with size=1). Refreshes every minute and on demand; an empty tenant gets empty states, not empty charts.
+  Failure handling uses TanStack Query's own state, no copy of the data: a request that never loaded
+  (`isLoadingError`) shows its error in its card with "Retry section" (accessible name "Retry section:
+  <card>", retries that request only), and tiles fed by it read "Not available right now"; the active and
+  unacknowledged counts, which have no card, are named in a page notice instead. A request that loaded before
+  and then fails to refresh (`isRefetchError`) keeps its last data on screen, its tiles carry a small "Stale"
+  marker, and the notice lists those sections with the time of their data (grouped by time; "everything
+  shown is from ..." when all are stale), gives one reason and "Refresh all figures" (all eight requests).
+  The notice is a labelled region; screen readers hear only its headline, through a polite role="status"
+  region that is always mounted and changes only when the kind of problem changes, not on each further
+  failure. The header shows the oldest data time on the page, so stale figures never look freshly updated.
+  The Refresh button shows only manual refreshes: busy (disabled, spinner, aria-busy) until all eight
+  refetches settle, no overlapping rounds; the automatic one-minute refresh runs silently. The interval
+  test drives the real timer (only setInterval faked, public APIs only) instead of reading
+  `query.observers`.
+  Visual review at 1440 px and 375 px against a seeded backend (plus an empty tenant and a stopped backend)
+  found and fixed: bar tracks of unequal length per row (now one shared grid via subgrid), zero rows below
+  4.5:1 contrast, exception summaries and long references cut off, a wrapping "All shipments" link, five
+  stacked tiles filling the first phone screen (now two columns), and a Stale marker that wrapped tile labels
+  on phones (now beside the figure). With the real timer and a stopped backend: data stays, the announcement
+  changed once while all eight requests failed, all five tiles were marked Stale, Refresh never looked busy;
+  on a first-load failure tiles were unavailable, not stale. Also fixed a race in a routing test (the
+  shipments request could land after cleanup and fail the next test; about 1 in 7 full runs).
+  Tests: 89 (+13). Mutation checks, each failing a test: counting terminal instead of non-terminal states;
+  errors taking precedence over retained data; the spinner following automatic refreshes; hiding the
+  isolated count failures; no Stale marker on summary tiles; an announcement that changes with each stale
+  section; a card retry that refreshes everything; a 30 s or 90 s interval. End-to-end against the real
+  backend with four seeded shipments and an ANOMALY record: the summary, all six exception counts and both
+  recent lists return what the page expects; the summary without a key is 401; the key never appears in logs.
 
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,

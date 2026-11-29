@@ -12,6 +12,13 @@ function tenantOk() {
     http.get(apiUrl('/v1/tenant'), () => HttpResponse.json(TENANT)),
     // The shipments page (F4) loads its list as soon as it opens.
     http.get(apiUrl('/v1/shipments'), () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0, sort: 'createdAt,desc' })),
+    // The overview (F7) loads the summary; this must come before the /v1/shipments/:ref handler below.
+    http.get(apiUrl('/v1/shipments/summary'), () => HttpResponse.json({
+      totalShipments: 0,
+      byState: { PENDING: 0, LABEL_CREATED: 0, IN_TRANSIT: 0, OUT_FOR_DELIVERY: 0, DELIVERY_FAILED: 0, EXCEPTION: 0, RETURNING: 0, DELIVERED: 0, RETURNED: 0, CANCELLED: 0 },
+      withExpectedDelivery: 0,
+      withIgnoredEvents: 0,
+    })),
     // The shipment detail page (F5) loads the shipment and its timeline.
     http.get(apiUrl('/v1/shipments/:ref'), ({ params }) => HttpResponse.json({
       shipmentId: 's-1', shipmentRef: params.ref, state: 'IN_TRANSIT', stateSince: '2026-09-01T10:00:00Z', expectedDeliveryAt: null,
@@ -44,6 +51,9 @@ describe('routing and the key guard', () => {
     await waitFor(() => expect(heading()).toHaveTextContent('Shipments'));
     expect(router.state.location.pathname).toBe('/shipments');
     expect(router.state.location.search).toBe('?state=IN_TRANSIT');
+    // Let the page's list request finish inside this test; otherwise it can land after cleanup and be reported
+    // as an unhandled request in the next test.
+    expect(await screen.findByText('No shipments match these filters')).toBeInTheDocument();
   });
 
   it('redirects / to the overview and marks the current page in the navigation', async () => {

@@ -3,9 +3,10 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F6**. API client and key handling, API configuration page, application shell, the shipments list,
-> shipment details (timeline, time travel) and **exception management** (status tabs, filters, detail drawer,
-> acknowledge, resolve). Overview and analytics are placeholders until F7-F8 (see `docs/progress.md`).
+> Status: **F7**. API client and key handling, API configuration page, application shell, the shipments list,
+> shipment details (timeline, time travel), exception management (status tabs, filters, detail drawer,
+> acknowledge, resolve) and the **overview dashboard** (headline figures, shipments by state, active exceptions by
+> type, latest activity). Analytics is a placeholder until F8 (see `docs/progress.md`).
 
 ## Structure
 
@@ -17,11 +18,12 @@ src/
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView, PageHeader, Pagination, States, Tabs)
-  features/   shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
+              charts/BarList.tsx (one-hue bar list), ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView,
+              PageHeader, Pagination, StatTile, States, Tabs)
+  features/   overview/OverviewPage.tsx, shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
               detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
               exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
-              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F7-F8)
+              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (analytics, built in F8)
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -43,7 +45,7 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | Path | Page | Needs a key |
 |---|---|---|
 | `/` | redirects to `/overview` | |
-| `/overview` | Overview (F7) | yes |
+| `/overview` | Overview: headline figures, shipments by state, active exceptions by type, latest exceptions and shipments; refreshes every minute | yes |
 | `/shipments` | Shipments list. Query: `state`, `shipmentRef`, `createdFrom`, `createdTo`, `updatedFrom`, `updatedTo`, `sort`, `page` (1-based), `size` | yes |
 | `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant) | yes |
 | `/exceptions` | Exceptions. Query: `status` (`ACTIVE` default, `OPEN`, `ACKNOWLEDGED`, `RESOLVED`, `ALL`), `type`, `shipmentRef`, `page`, `size` | yes |

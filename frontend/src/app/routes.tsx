@@ -4,9 +4,9 @@ import { AppShell } from '../components/layout/AppShell.tsx';
 import { ExceptionDetailDrawer } from '../features/exceptions/ExceptionDetailDrawer.tsx';
 import { ExceptionsPage } from '../features/exceptions/ExceptionsPage.tsx';
 import { NotFoundPage } from '../features/NotFoundPage.tsx';
+import { OverviewPage } from '../features/overview/OverviewPage.tsx';
 import {
   AnalyticsPlaceholder,
-  OverviewPlaceholder,
 } from '../features/placeholders/pages.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
 import { ShipmentDetailPage } from '../features/shipments/detail/ShipmentDetailPage.tsx';
@@ -25,7 +25,7 @@ export const appRoutes: RouteObject[] = [
       {
         element: <RequireApiKey />,
         children: [
-          { path: 'overview', element: <OverviewPlaceholder /> },
+          { path: 'overview', element: <OverviewPage /> },
           { path: 'shipments', element: <ShipmentsPage /> },
           { path: 'shipments/:shipmentRef', element: <ShipmentDetailPage /> },
           {

@@ -9,6 +9,7 @@ export const queryKeys = {
   tenant: ['tenant'] as const,
   shipments: {
     all: ['shipments'] as const,
+    summary: ['shipments', 'summary'] as const,
     list: (query: ShipmentListQuery) => ['shipments', 'list', query] as const,
     detail: (shipmentRef: string) => ['shipments', 'detail', shipmentRef] as const,
     timeline: (shipmentRef: string) => ['shipments', 'detail', shipmentRef, 'timeline'] as const,

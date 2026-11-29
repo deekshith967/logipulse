@@ -1,6 +1,6 @@
 import { pathSegment, type ApiClient } from './client.ts';
 import { ApiError } from './errors.ts';
-import type { HistoricalState, IsoInstant, Shipment, ShipmentListQuery, ShipmentPage, ShipmentTimeline } from './types.ts';
+import type { HistoricalState, IsoInstant, Shipment, ShipmentListQuery, ShipmentPage, ShipmentSummary, ShipmentTimeline } from './types.ts';
 
 /** GET /v1/shipments: one page of the tenant's shipments under the given filters and sort. */
 export function listShipments(client: ApiClient, query: ShipmentListQuery, signal?: AbortSignal): Promise<ShipmentPage> {
@@ -58,4 +58,9 @@ export function getShipmentTimeline(client: ApiClient, shipmentRef: string, sign
 /** GET /v1/shipments/{ref}/state?asOf=: the shipment as derived from the events that occurred by `asOf`. */
 export function getHistoricalState(client: ApiClient, shipmentRef: string, asOf: IsoInstant, signal?: AbortSignal): Promise<HistoricalState> {
   return client.request<HistoricalState>(`/v1/shipments/${pathSegment(shipmentRef)}/state`, { signal, query: { asOf } });
+}
+
+/** GET /v1/shipments/summary: counts per state (every state present, 0 if none) and two tenant-wide totals. */
+export function getShipmentSummary(client: ApiClient, signal?: AbortSignal): Promise<ShipmentSummary> {
+  return client.request<ShipmentSummary>('/v1/shipments/summary', { signal });
 }

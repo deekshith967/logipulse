@@ -42,6 +42,10 @@ export function EmptyState({ title, description, action, icon: Icon = Inbox }: E
 interface ErrorStateProps {
   error: unknown;
   onRetry?: () => void;
+  /** Visible text of the retry button (default "Try again"). */
+  retryLabel?: string;
+  /** Accessible name of the retry button when the visible text needs context (must contain the visible text). */
+  retryAccessibleName?: string;
   /** Shown for a 404 instead of the generic title. */
   notFoundTitle?: string;
 }
@@ -50,7 +54,7 @@ interface ErrorStateProps {
  * A failed request: the backend's own message (safe to show), and a retry button where retrying can help. A 404 gets
  * a "not found" presentation without a retry. A 401 never lands here: the app disconnects instead.
  */
-export function ErrorState({ error, onRetry, notFoundTitle = 'Not found' }: ErrorStateProps) {
+export function ErrorState({ error, onRetry, retryLabel = 'Try again', retryAccessibleName, notFoundTitle = 'Not found' }: ErrorStateProps) {
   const notFound = error instanceof ApiError && error.isNotFound;
   const Icon = notFound ? SearchX : AlertTriangle;
   return (
@@ -59,9 +63,9 @@ export function ErrorState({ error, onRetry, notFoundTitle = 'Not found' }: Erro
       <p className="text-sm font-medium text-slate-900">{notFound ? notFoundTitle : 'Something went wrong'}</p>
       <p className="max-w-md text-sm text-slate-500">{describeError(error)}</p>
       {onRetry && !notFound && (
-        <Button variant="secondary" className="mt-2" onClick={onRetry}>
+        <Button variant="secondary" className="mt-2" onClick={onRetry} aria-label={retryAccessibleName}>
           <RefreshCw aria-hidden="true" className="size-4" />
-          Try again
+          {retryLabel}
         </Button>
       )}
     </div>

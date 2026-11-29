@@ -1,17 +1,6 @@
 import { PlannedPage } from './PlannedPage.tsx';
 
-/** Placeholders for the pages built in F7-F8. Each replaces its placeholder in the router when it lands. */
-
-export function OverviewPlaceholder() {
-  return (
-    <PlannedPage
-      title="Overview"
-      description="Shipment and exception status for this tenant at a glance."
-      step="F7"
-      endpoints={['GET /v1/shipments/summary', 'GET /v1/exceptions', 'GET /v1/shipments']}
-    />
-  );
-}
+/** Placeholder for the page built in F8. Each replaces its placeholder in the router when it lands. */
 
 export function AnalyticsPlaceholder() {
   return (
