@@ -1,0 +1,231 @@
+# Progress
+
+## Done
+- Step 0: folder structure, schema, state-transition table agreed.
+- Step 1: Flyway V1 (tenants, api_keys), docker-compose (postgres:17), .env/.env.example.
+  JVM runs in UTC (Surefire argLine + spring-boot:run) because Windows IST maps to the
+  legacy "Asia/Calcutta" zone, which PostgreSQL 17 rejects.
+- Step 2: Testcontainers foundation + Hibernate 7.2 jsonb verified with Jackson 3.
+  - `support.PostgresIntegrationTest` base class: one postgres:17 container per run
+    (shared Spring context), profile `it`.
+  - `FlywayMigrationTest`: PG 17, V1 applied, nothing pending, V1 tables/constraints.
+  - `JsonbMappingTest` (10 tests): nested objects, arrays, nulls, exact BigDecimal,
+    Long.MAX_VALUE, Instant; stored as structured jsonb (jsonb_typeof, @>, numeric casts);
+    Java null -> SQL NULL; updates flushed.
+  - Test-only probe table via `src/test/resources/db/testmigration/R__jsonb_probe.sql`.
+- Step 3: multi-tenant API-key authentication (no schema change; V1 already sufficient).
+  - Key format `lp_<8 hex>_<43 base64url>`: 32-byte secret from SecureRandom; the 11-char
+    `key_prefix` (`lp_` + 4 separate random bytes) is non-secret and reveals no secret bits.
+    SHA-256 of the whole key stored in `key_hash`; plaintext returned once, never stored/logged.
+  - `ApiKeyAuthenticationFilter` on `/v1/*`, header `X-API-Key`. Missing, duplicated,
+    malformed, unknown and revoked keys all get one identical 401 problem+json response.
+    `/actuator/health` stays open.
+  - `TenantContext` (ThreadLocal, opened only by the filter in try-with-resources, so always
+    cleared). Code reads it via `requireTenantId()` and passes the id explicitly.
+  - Endpoints: `GET /v1/tenant`; `GET/POST /v1/api-keys`; `GET/DELETE /v1/api-keys/{id}`
+    (DELETE revokes, idempotent). Other tenants' ids behave exactly like unknown ids (404).
+  - Tenant creation: `bootstrap` profile runner (no web server), prints the key once to stdout.
+  - Tests: 66 total (format, services, HTTP auth, isolation, context, bootstrap) with
+    a `MutableClock` replacing the Clock bean, reset before every test.
+
+- Step 4: idempotent, tenant-scoped event ingestion (`POST /v1/events`).
+  - V2 migration: `shipments` (unique per tenant+ref, projection columns), `events`
+    (composite FK (tenant_id, shipment_id, shipment_ref) -> shipments; natural key
+    `UNIQUE NULLS NOT DISTINCT (tenant_id, shipment_id, event_type, occurred_at, location,
+    payload_sha256)`; append-only triggers on UPDATE/DELETE), `idempotency_keys`
+    (PK tenant_id+key, request hash, stored response). No DB defaults.
+  - `CanonicalJson`: own Jackson 3 parser + hand-written canonical writer; independent of the
+    HTTP JsonMapper. Sorted keys (UTF-16), arrays/nulls preserved, BigDecimal numbers written by
+    numeric value (1 == 1.0 == 1e0 -> `1`), minimal string escaping, duplicate keys rejected.
+    The stored payload is the canonical text; payload_sha256 is its SHA-256.
+  - One transaction: claim key (INSERT ON CONFLICT DO NOTHING; a concurrent claimer waits,
+    then replays or gets 409) -> shipments in sorted ref order (INSERT ON CONFLICT DO NOTHING
+    + SELECT FOR UPDATE) -> events (ON CONFLICT ON CONSTRAINT uq_events_natural DO NOTHING)
+    -> recompute projection of shipments with new events -> store response.
+  - Tests: 108 total; ingestion over HTTP, 5 concurrency scenarios (stable over repeated runs),
+    append-only + composite FK, mid-batch rollback (test-only trigger), canonical golden hash.
+
+- Step 5: deterministic shipment state engine (full spec: `docs/design.md`).
+  - The original Step 0 table was not in the repo; it was recovered by the owner and is now
+    recorded verbatim in `docs/design.md` section 1 (authoritative) and in the test oracle
+    `StepZeroTable`. CANCELLED is a reserved terminal state with no event.
+  - Pure Java in `shipment.state`: `EventType` (12 types, pinned rank/tieBreak),
+    `ShipmentState`, `TransitionTable` (Step 0 table), `ShipmentStateMachine.derive`,
+    `EventTimestamp`, `EstimatedDelivery`. No Spring/JPA/HTTP/clock.
+  - V3 migration: shipments.state (NOT NULL, CHECK), state_since, expected_delivery_at,
+    ignored_event_count (NOT NULL, <= event_count). Precondition verified read-only: the
+    compose DB was still at V1 (no shipments table).
+  - Ingestion derives the projection in Java from all stored events under the shipment row
+    lock (replaces the V2 SQL aggregate); payload hashes are re-verified on load.
+  - Ingestion now rejects unsupported event types and invalid estimatedDeliveryAt (400).
+  - Tests: 166 total; every table cell (240 checks) vs the literal oracle, 24 derivation
+    scenarios, 8 seeded property tests (1000 seeds, differential vs a reference fold),
+    projection integration (12), concurrency incl. stale-projection check (6). Mutation
+    check: breaking one cell or the ETA freeze fails 8 tests.
+
+- Step 6: read API (spec and examples: `docs/design.md` section 8). No migration, no dependency.
+  - `GET /v1/shipments` (filters state, shipmentRef, created/updated ranges; page/size 20/100;
+    whitelisted sort + unique `shipment_ref COLLATE "C"` tie-breaker; unknown params 400),
+    `GET /v1/shipments/{ref}`, `GET /v1/shipments/{ref}/timeline` (fold order, verbatim
+    canonical payload, hash re-verified), `GET /v1/shipments/summary` (one GROUP BY, all states).
+  - Reads return the persisted projection; never re-derived. Other-tenant refs give the same 404.
+  - `GET /v1/exceptions` was deferred here (no exception-record model existed yet); it was
+    designed and implemented in Step 7.
+  - Tests: 187 total; `ShipmentReadApiTest` (21). Mutation check: removing the tenant predicate
+    from the read queries fails 14 of them.
+
+- Step 7 (design approved; spec in design.md section 10). Phase 1 done: pure rule engine
+  `exceptions.rules` (ExceptionRules, ExceptionThresholds, DetectionKeys, EventFingerprint
+  LP-EVENT-FP/1, Candidate/Evaluation). STALLED/LATE/ANOMALY rules, historical set-once
+  condition clearing, nextDueAt. Approved additive change: `ShipmentProjection.Anomaly` now
+  carries its `RecordedEvent` (transition semantics unchanged). Tests: 220 total (+33 Phase 1,
+  incl. invariant I11 "at most one anomaly per event"); mutation check fails 7 tests.
+
+  Phase 2 done: `V4__exception_records.sql` (exception_records with tenant-safe shipment and
+  actor FKs, episode key, one-active partial index, lifecycle/actor/time checks; exception_checks
+  queue with generation, parking, watermark; `uq_api_keys_tenant_id`). Precondition verified
+  read-only: compose DB still at V1, no api_keys rows. Schema only, nothing writes to it yet.
+  Tests: 236 total (+16 `ExceptionSchemaTest`, Flyway test updated to V4).
+
+  Phase 3 done: ingestion enqueue (same transaction, shipment_id order); `ExceptionWorker` (Tx A
+  claim/evaluate/write/reschedule, Tx B generation-guarded retry bookkeeping, backoff, per-cycle
+  exclusion, abort after 3 failures); `ExceptionReconciliation` sweep; scheduler (disabled in the
+  `it` and `bootstrap` profiles); `ExceptionProperties`. Tests: 260 total (+24: 20 worker
+  integration incl. overdue-row retry race with ingestion and resolution-style enqueue, blocked
+  episode, historical clearing, terminal invalid-ETA reconciliation; 4 configuration). Mutation
+  check: removing the generation guard fails 3 race tests.
+
+  Phase 4 done: `GET /v1/exceptions` (status ACTIVE default / OPEN / ACKNOWLEDGED / RESOLVED / ALL,
+  type, shipmentRef, paging, deterministic order), `GET /v1/exceptions/{id}`, `POST .../acknowledge`
+  (idempotent; 409 if resolved), `POST .../resolve` (note required; 409 if resolved; enqueues the
+  shipment first, same transaction). Tests: 273 total (+13 `ExceptionApiTest`, including the blocked
+  episode released through the API); Step 6's "not implemented" test replaced by one asserting the
+  route serves only persisted records. Mutation check: removing the tenant predicate fails 7 tests.
+
+  Phase 5 done: `ExceptionConcurrencyTest` (6): 8 workers x 50 shipments, resolution vs worker (50,
+  both orders), deterministic queue-row-before-record lock order, ack vs worker (50), one-active
+  index race, ingestion + workers + resolutions + sweeps converging to a fresh evaluation. Stable
+  over 3 extra concurrency runs and 3 full-suite runs. Lock-order mutation (record first) caught.
+  Tests: 279 total. Step 7 complete.
+
+- Step 8: historical state replay, `GET /v1/shipments/{ref}/state?asOf=` (design.md section 11).
+  Pure `ShipmentStateMachine.deriveAsOf` (= derive over events with occurred_at <= asOf; inclusive;
+  event-time semantics, so late-arriving events are included). Same read path as the timeline
+  (tenant-scoped 404, payload hash verification); `asOf` validated with `EventTimestamp`; read-only.
+  No migration or dependency. Tests: 298 total (+9 unit/property incl. differential vs the
+  reference fold and terminal persistence over time, +10 PostgreSQL integration incl. read-only
+  snapshot check). Mutation check: an exclusive boundary fails 7 tests.
+
+- Step 9: CI and repository readiness. GitHub Actions workflow `.github/workflows/ci.yml`
+  (push and pull request; Java 17 Temurin; Maven cache; `./mvnw -B -ntp verify`; Testcontainers on
+  the runner's Docker; read-only permissions; surefire reports uploaded on failure). README rewritten
+  (overview, features, architecture with Mermaid diagram, setup, API examples, replay, exceptions,
+  limitations). design.md and progress.md reviewed against the implementation.
+
+- Final engineering audit follow-ups. C1: `POST /v1/events` reads the body with a hard 1 MiB cap
+  (413 for a declared oversized `Content-Length` without reading it; chunked bodies stop at the cap
+  + 1 byte); README corrected (JUnit 6; idempotent replay is semantically, not byte-for-byte,
+  identical). Tests: 304 total.
+
+- Step 10: exception worker retry policy (audit C3, design.md section 13). Failures are classified
+  as infrastructure (no claim, connection/resource/transaction errors, SQLState classes 08/53/57/58,
+  a failed Tx B) or row-specific (everything else after a claim). Row-specific failures no longer
+  abort the cycle; they back off and park the row (`due_at` NULL, `attempts > 0`) at
+  `worker.max-attempts` (default 5). Infrastructure failures charge no attempt, defer the row by
+  2 minutes and still abort after 3 in a row. New events reset the budget; a resolution gives one
+  more attempt; the sweep leaves rows with `attempts > 0` alone. `last_error` and logs keep only the
+  class, SQLState and first message line. No migration or dependency (new test-only repeatable
+  script `R__test_controlled_worker_failure`). Tests: 320 total (+12 retry-policy integration,
+  +3 classification, +1 property; the former "aborts after three consecutive failures" test now
+  asserts that row failures do not abort). Mutation checks (old abort rule, never parking, no
+  sweep guard, no infrastructure classification) each caught.
+
+- Step 11: worker draining and reconciliation eligibility (audit C2 + C4, design.md section 14).
+  C2: `ExceptionWorker.drain` repeats batches until nothing is due, a batch aborts on infrastructure
+  failures, `worker.max-run-duration` (default 50 s, monotonic clock) elapses, or shutdown is requested
+  (checked before every claim, never inside a transaction); the scheduler calls it with an in-instance
+  overlap guard and a stop flag set on `ContextClosedEvent`; `worker.fixed-delay` default 60 s -> 10 s;
+  `spring.task.scheduling.shutdown.await-termination=true` (30 s). C4: the sweep enqueues a row only if
+  it is missing, or (attempts = 0, not already due, and) its event watermark or rules version is stale,
+  or its stored due_at is later than `ExceptionRules.nextDueAt` recomputes under the configured
+  thresholds (extracted from `evaluate`, one formula); healthy rows get no write at all. Sweep writes
+  are conditional on the generation read (`enqueueForReconciliation`), so concurrent ingestion, workers
+  and resolutions win. No migration or dependency. Tests: 340 total (+9 drain, +9 reconciliation,
+  +1 differential property over 1000 seeds with random thresholds, +1 property). Two existing sweep
+  tests changed on purpose (a healthy non-terminal row is no longer re-enqueued; keyset batching now
+  uses a rules-version bump). Mutation checks (single-batch drain, no budget, old condition (d), (d)
+  never flags, no generation CAS, no already-due filter) each caught.
+
+- Step 12: listing indexes (audit C5, design.md section 15). `V5__listing_indexes.sql`:
+  `ix_shipments_tenant_created (tenant_id, created_at)`, `ix_exception_records_tenant_opened
+  (tenant_id, opened_at)` and the partial `ix_exception_records_active_opened` (OPEN/ACKNOWLEDGED).
+  Measured on a throwaway PostgreSQL 17 with synthetic data (1M shipments per tenant): default listings
+  from ~117 ms (full scan + sort, deep pages spilling to disk) to < 1 ms for early pages; no API change.
+  Cursor pagination, optional counts and sort indexes on mutable columns documented, not implemented.
+  The repositories expose their listing SQL package-privately so tests EXPLAIN the real statements.
+  Tests: 347 total (+3 shipment and +3 exception index-usage tests, +1 migration test); removing each
+  index fails its test.
+
+## Next
+- Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
+  per-tenant thresholds, business-day calendar, a non-owner database role for production.
+
+## Decisions
+- Package-by-feature; pure-Java state machine with no Spring dependencies.
+- API keys: random 32 bytes, SHA-256 hash stored, no Spring Security (no new dependency).
+- All ids/timestamps from the app and the injected Clock; no DB now()/defaults.
+- Fold order: (occurred_at, rank, type ordinal, location nulls first, canonical payload).
+  Never received_at or id. Same order for expected_delivery_at.
+- First event for an unknown shipment_ref creates it: INSERT ... ON CONFLICT DO NOTHING,
+  then SELECT ... FOR UPDATE.
+- Test isolation: fresh tenant per test in one shared PostgreSQL container; no data is wiped.
+  Cross-tenant processes (exception worker, reconciliation sweep) are isolated by parking other
+  tenants' queue rows (never deleting them) or by the package-private tenant-scoped sweep seam.
+- Replay asOf filters on occurred_at, under /v1. Tenants/keys via bootstrap-profile runner.
+- No auto-resolve of exceptions. jqwik to be tried later; seeded JUnit tests until then.
+- Done in V2: payload_sha256 is part of the events natural key.
+- JSON in Hibernate goes through `persistence.Jackson3JsonFormatMapper` (Spring Boot's
+  Jackson 3 JsonMapper). Hibernate 7.2 only ships a Jackson 2 mapper and would silently use
+  the Jackson 2 databind that flyway-core pulls in; a test asserts the Jackson 3 mapper.
+  JdbcClient stays the fallback if Hibernate json mapping ever proves unreliable.
+- jsonb values: use typed records (BigDecimal) for exact numbers; untyped Map reads
+  decimals back as Double.
+- Resolved: event payloads/hashes never go through the HTTP JsonMapper or Hibernate's JSON
+  mapper. The controller takes raw bytes; `CanonicalJson` parses and writes the canonical
+  text itself; repositories insert it with `cast(:payload as jsonb)`. Changing spring.jackson.*
+  cannot change a hash. (Hibernate JSON mapping stays for other jsonb attributes.)
+- Event write path uses explicit SQL (JdbcClient in the JPA transaction): ON CONFLICT and
+  FOR UPDATE semantics must be exact. Timestamps bound as OffsetDateTime UTC (`SqlTime`).
+- Lock order for ingestion: idempotency key, then shipments sorted by ref, then the changed
+  shipments' exception_checks rows sorted by shipment_id. Every writer of several queue rows uses
+  (tenant_id, shipment_id) order; resolution locks the queue row before the exception record; the
+  exception worker never waits (SKIP LOCKED). Keep these orders in any future writer.
+- Superseded in Step 5: event_type must be one of the 12 supported types (400 otherwise); the
+  DB keeps only the V2 format check so new types need no migration. Fold order "type ordinal"
+  is the explicit `EventType.tieBreak`, never `Enum.ordinal()`.
+- MANDATORY (R6): every event writer acquires the shipment row lock before inserting events,
+  then derives and writes the projection under that lock. No other code writes projections.
+- ETA (expected_delivery_at) is frozen immediately before the first terminal transition; the
+  terminal-entering event and any later event (incl. same-terminal) never change it.
+- Shipment state changes never resolve exception records (no auto-resolve).
+- Changing ranks/tie-breaks or the transition table re-derives history: treat as a versioned
+  change and recompute projections. No bulk recompute command exists yet (Step 8's replay is a
+  read-only, per-request derivation); raise ExceptionRules.RULES_VERSION when exception rules change.
+- occurredAt: ISO-8601 with offset, max microsecond precision (timestamptz), 1970..9999.
+  Different spellings of the same instant are semantic duplicates, but make a different
+  request hash (idempotency compares the canonical request body).
+- Absent/null payload == `{}`; absent/null location == NULL. Unknown request fields -> 400.
+- Idempotency records have no expiry yet; events TRUNCATE is not blocked (owner-only op).
+- Test-only schema lives in `db/testmigration` as repeatable (R__) scripts, loaded only by
+  the `it` profile, so it never takes a production version number.
+- Tenant isolation convention (applies to every feature): services take
+  `UUID tenantId` as an explicit first argument taken from `TenantContext`, never from request
+  input; repositories expose only tenant-scoped queries (no unscoped findById/findAll).
+  The only cross-tenant statements are `ApiKeyRepository.findByHash` (to authenticate) and the
+  system processes' work discovery: the exception worker's queue claim and the reconciliation
+  sweep. Everything after a claim uses the claimed tenant id explicitly.
+  Cross-tenant ids return 404, not 403. New tenant-owned tables carry `tenant_id` and their
+  lookups/unique keys include it.
+- Repositories are small EntityManager classes, not Spring Data interfaces: app-assigned ids
+  persist without merge's extra SELECT, and no global finders are exposed by default.
+- TenantContext is thread-bound; async work must receive the tenant id as an argument.
