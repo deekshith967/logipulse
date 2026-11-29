@@ -185,6 +185,16 @@
   PostgreSQL 17, jar run with `-Duser.timezone=UTC`) through the Vite proxy: health, tenant, 401 problem
   JSON, list and summary shapes, strict 400; the key never appeared in backend or Vite logs.
 
+- F3: application shell and routing (React Router 7, `app/routes.tsx`). Navy sidebar on large screens,
+  top bar with a modal navigation drawer below 1024 px (Escape, backdrop or navigating closes it; focus
+  moves in and back), skip link, active-page marking, tenant name and key prefix in the sidebar.
+  `RequireApiKey` sends unconnected visitors to API configuration and back afterwards (path and query
+  only). Shared components: status badges (every shipment state, exception type and status, each with a
+  text label), Badge, PageHeader, loading, empty and error states (404 without retry), document titles,
+  not-found page. Overview, shipments, exceptions and analytics are placeholders naming their endpoints
+  until F4-F8. Tests: 37 (routing, guard and return, drawer, badges, states). Mutation check: disabling
+  the guard fails a test.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

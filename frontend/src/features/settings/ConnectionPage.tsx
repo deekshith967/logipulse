@@ -1,26 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, EyeOff, KeyRound, PlugZap, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { ApiError, describeError } from '../../api/errors.ts';
 import { queryKeys } from '../../api/queryKeys.ts';
 import { getHealth, getTenant } from '../../api/tenant.ts';
 import { useApiConnection } from '../../auth/connection.ts';
 import { isWellFormedApiKey } from '../../auth/keyStore.ts';
+import type { ConnectRedirectState } from '../../auth/RequireApiKey.tsx';
 import { Alert } from '../../components/ui/Alert.tsx';
 import { Button } from '../../components/ui/Button.tsx';
 import { Card } from '../../components/ui/Card.tsx';
+import { PageHeader } from '../../components/ui/PageHeader.tsx';
 import { formatDateTime, formatUtc } from '../../lib/format.ts';
+import { useDocumentTitle } from '../../lib/useDocumentTitle.ts';
 
 const FORMAT_HINT = 'API keys look like lp_ followed by 8 hex characters, an underscore and 43 more characters (55 in total).';
 
 /** API configuration: backend status, connecting with an API key, and the connected tenant. */
 export function ConnectionPage() {
+  useDocumentTitle('API configuration');
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-      <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">API configuration</h1>
-        <p className="mt-1 text-sm text-slate-500">Connect the dashboard to the LogiPulse API with a tenant API key.</p>
-      </header>
+      <PageHeader title="API configuration" description="Connect the dashboard to the LogiPulse API with a tenant API key." />
       <BackendStatusCard />
       <ApiKeyCard />
       <SecurityNote />
@@ -88,6 +90,8 @@ function ApiKeyCard() {
 function ConnectForm() {
   const { client, connect } = useApiConnection();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const redirect = (useLocation().state as ConnectRedirectState | null)?.from;
   const inputId = useId();
   const hintId = useId();
   const errorId = useId();
@@ -101,6 +105,10 @@ function ConnectForm() {
       connect(candidate);
       queryClient.setQueryData(queryKeys.tenant, tenant);
       setValue('');
+      if (redirect) {
+        // Back to the page that sent the user here (path and query only).
+        void navigate(`${redirect.pathname}${redirect.search}`, { replace: true });
+      }
     },
   });
 

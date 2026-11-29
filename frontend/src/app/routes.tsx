@@ -1,0 +1,38 @@
+import { Navigate, type RouteObject } from 'react-router';
+import { RequireApiKey } from '../auth/RequireApiKey.tsx';
+import { AppShell } from '../components/layout/AppShell.tsx';
+import { NotFoundPage } from '../features/NotFoundPage.tsx';
+import {
+  AnalyticsPlaceholder,
+  ExceptionsPlaceholder,
+  OverviewPlaceholder,
+  ShipmentDetailPlaceholder,
+  ShipmentsPlaceholder,
+} from '../features/placeholders/pages.tsx';
+import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
+
+/**
+ * All routes. Page URLs carry only navigation state (filters, refs, ids), never an API key. Pages that call the API
+ * sit under RequireApiKey; the API configuration page is always reachable.
+ */
+export const appRoutes: RouteObject[] = [
+  {
+    element: <AppShell />,
+    children: [
+      { index: true, element: <Navigate to="/overview" replace /> },
+      { path: 'settings/connection', element: <ConnectionPage /> },
+      {
+        element: <RequireApiKey />,
+        children: [
+          { path: 'overview', element: <OverviewPlaceholder /> },
+          { path: 'shipments', element: <ShipmentsPlaceholder /> },
+          { path: 'shipments/:shipmentRef', element: <ShipmentDetailPlaceholder /> },
+          { path: 'exceptions', element: <ExceptionsPlaceholder /> },
+          { path: 'exceptions/:exceptionId', element: <ExceptionsPlaceholder /> },
+          { path: 'analytics', element: <AnalyticsPlaceholder /> },
+        ],
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+];

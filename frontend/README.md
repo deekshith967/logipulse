@@ -3,9 +3,9 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F2**. Typed API client, API key handling and the API configuration page (backend health,
-> connect with a key, connected tenant, disconnect). Navigation and the other pages follow in the next steps
-> (see `docs/progress.md`).
+> Status: **F3**. Typed API client, API key handling, the API configuration page, and the application shell:
+> routing, sidebar and mobile navigation, status badges and shared loading, empty and error states. Overview,
+> shipments, exceptions and analytics are placeholders until F4-F8 (see `docs/progress.md`).
 
 ## Structure
 
@@ -13,11 +13,13 @@ backend and talks to it only through the public `/v1` API.
 src/
   api/        client.ts (fetch wrapper), errors.ts (ApiError from problem JSON), types.ts (API types),
               tenant.ts (endpoints), queryKeys.ts
-  auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook)
-  app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults)
-  components/ ui/ (Button, Card, Alert)
-  features/   settings/ConnectionPage.tsx
-  lib/        format.ts (dates)
+  auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook),
+              RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
+  app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
+  components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
+              ui/ (Button, Card, Alert, Badge, PageHeader, States: loading, empty, error)
+  features/   settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F4-F8)
+  lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
 
@@ -32,6 +34,21 @@ Lucide icons · Vitest 5 + Testing Library · ESLint 10 + typescript-eslint.
 Versions are pinned exactly in `package.json` (each at least two weeks old when chosen) and locked in
 `package-lock.json`. React Router 7 and TypeScript 6 are deliberate: React Router 8 needs Node >= 22.22, and
 TypeScript 7 is not yet supported by typescript-eslint.
+
+## Routes
+
+| Path | Page | Needs a key |
+|---|---|---|
+| `/` | redirects to `/overview` | |
+| `/overview` | Overview (F7) | yes |
+| `/shipments`, `/shipments/:shipmentRef` | Shipments, shipment details (F4, F5) | yes |
+| `/exceptions`, `/exceptions/:exceptionId` | Exceptions (F6) | yes |
+| `/analytics` | Analytics (F8) | yes |
+| `/settings/connection` | API configuration | no |
+| anything else | Page not found | no |
+
+Without a key, a protected page sends you to API configuration and brings you back after connecting. URLs only
+ever contain navigation state (filters, refs, ids), never the API key.
 
 ## Requirements
 
@@ -61,9 +78,10 @@ must reach the API on the **same origin** as the page:
 
 - **Development / preview:** Vite proxies `/v1` and `/actuator/health` to `VITE_DEV_PROXY_TARGET`
   (default `http://localhost:8080`). The app calls relative URLs such as `/v1/shipments`.
-- **Production:** serve `dist/` from a reverse proxy (for example nginx or Caddy) that also forwards `/v1` to
-  Spring Boot on the same origin. Serving the dashboard from a different domain would require a backend CORS
-  change.
+- **Production:** serve `dist/` from a reverse proxy (for example nginx or Caddy) that also forwards `/v1` and
+  `/actuator/health` to Spring Boot on the same origin. Page URLs such as `/shipments/SHP-1` are client-side routes,
+  so every other path must fall back to `index.html` (`vite preview` already does this). Serving the dashboard from
+  a different domain would require a backend CORS change.
 
 Configuration lives in `.env.example` (copy to `.env.local` to override). These values are compiled into the
 bundle and are **public**.
