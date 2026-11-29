@@ -264,6 +264,31 @@
   section; a card retry that refreshes everything; a 30 s or 90 s interval. End-to-end against the real
   backend with four seeded shipments and an ANOMALY record: the summary, all six exception counts and both
   recent lists return what the page expects; the summary without a key is 401; the key never appears in logs.
+- F8: analytics (`/analytics`, `?range=7d|30d|90d`, default 30d; 90 days in weekly buckets counted back from
+  today, the oldest one shorter). Tiles: shipments created, delivered, delivered on time, median time to delivery,
+  exceptions opened, shipments with ignored events. Sections: shipments created per period (column chart);
+  where this period's shipments are now (bar list, each state linking to the exact filtered list); deliveries
+  per period with time to delivery (median, 90th percentile, histogram; from the earliest event of any type,
+  firstOccurredAt, which is event time, not createdAt, and not pickup-to-delivery, labelled as such) and delivery
+  against the ETA (strict: the backend grace is not exposed); exceptions opened per period by type (stacked
+  columns; Stalled #2a78d6, Late #eb6834, Anomaly #199e70, each at least 3:1 on white with every pair
+  distinguishable under colour-vision deficiencies; legend with totals) with handling times for that cohort; the ten in-progress shipments longest in
+  their current state. Counts are size=1 list requests; deliveries and exceptions are newest-first scans that
+  stop at the window start, capped at 2,000 records with a visible "partial" note. A shared limiter keeps at
+  most six requests in flight. Charts use Recharts (already a dependency) on a lazily loaded route, so the main
+  bundle is unchanged (441 kB; the analytics chunk is 384 kB, 111 kB gzipped); every chart has a hover tooltip
+  and a "View as table" switch, and the drawing is hidden from assistive technology. Each section has its own
+  loading, empty, error ("Retry section"), stale and partial states; refresh is manual only. The placeholder
+  page is removed. Review fixes: the metric first called "transit time" is named "time to delivery" with its
+  exact definition (a test pins it to firstOccurredAt, not createdAt), and the Anomaly colour moved from #1baf7a
+  (2.82:1 on white) to #199e70 (3.41:1; a test pins all three). Tests: 115 (+26, including real Recharts
+  rendering with a ResizeObserver stub). Mutation
+  checks, each failing a test: scans not stopping at the window start, a delivery exactly on its ETA counted as
+  late, overlapping buckets, seven concurrent requests. End-to-end against the real backend with seeded data:
+  every tile matched an independent calculation from the raw API (41 created, 15 delivered, 15 of 15 on time,
+  12 h median time to delivery, 11 exceptions), the 90-day range returned 13 weekly buckets, no request failed, and the
+  key never appeared in logs. Browser review at 1440 px and 375 px: no page overflow; on phones the "Longest in
+  current state" table drops its date column to fit, and the handling table scrolls inside its card.
 
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,

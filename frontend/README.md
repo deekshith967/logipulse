@@ -3,10 +3,10 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F7**. API client and key handling, API configuration page, application shell, the shipments list,
+> Status: **F8**. API client and key handling, API configuration page, application shell, the shipments list,
 > shipment details (timeline, time travel), exception management (status tabs, filters, detail drawer,
-> acknowledge, resolve) and the **overview dashboard** (headline figures, shipments by state, active exceptions by
-> type, latest activity). Analytics is a placeholder until F8 (see `docs/progress.md`).
+> acknowledge, resolve), the overview dashboard and **analytics** (trends over 7, 30 or 90 days: shipments created,
+> deliveries with time to delivery and on-time rate, exceptions by type with handling times). See `docs/progress.md`.
 
 ## Structure
 
@@ -18,12 +18,13 @@ src/
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              charts/BarList.tsx (one-hue bar list), ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView,
+              charts/ (BarList: one-hue bar list; ColumnChart: Recharts columns with legend, tooltip and table view), ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView,
               PageHeader, Pagination, StatTile, States, Tabs)
-  features/   overview/OverviewPage.tsx, shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
+  features/   analytics/ (AnalyticsPage, analyticsRange: window and buckets, collect: capped newest-first scans,
+              metrics: pure calculations, analyticsData: requests), overview/OverviewPage.tsx, shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
               detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
               exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
-              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (analytics, built in F8)
+              settings/ConnectionPage.tsx, NotFoundPage.tsx
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -50,7 +51,7 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant) | yes |
 | `/exceptions` | Exceptions. Query: `status` (`ACTIVE` default, `OPEN`, `ACKNOWLEDGED`, `RESOLVED`, `ALL`), `type`, `shipmentRef`, `page`, `size` | yes |
 | `/exceptions/:exceptionId` | The same list with one record open in a drawer (acknowledge, resolve) | yes |
-| `/analytics` | Analytics (F8) | yes |
+| `/analytics` | Analytics. Query: `range` (`7d`, `30d` default, `90d`). Loaded on first visit (the chart library is a separate bundle) | yes |
 | `/settings/connection` | API configuration | no |
 | anything else | Page not found | no |
 
@@ -107,3 +108,29 @@ bundle and are **public**.
   renders API data (event payloads, exception details) as text only.
 - A LogiPulse key has full access to its tenant. A production deployment should hold keys server-side (a
   backend-for-frontend with session cookies) and set a strict Content Security Policy at the reverse proxy.
+
+## Analytics: how the figures are made
+
+The backend has no aggregation or history endpoints, so every analytics figure is built from the existing list
+endpoints, and each is either exact or says how it is limited:
+
+- **Counts** ask for one row and read `totalElements`: shipments created per day (`createdFrom`/`createdTo`, start
+  included, end excluded, one request per day or week) and the current state of the shipments created in the window
+  (one request per state).
+- **Scans** page through a newest-first list (100 per page) and stop at the first record older than the window:
+  deliveries (`state=DELIVERED&sort=stateSince,desc`; DELIVERED is terminal, so `stateSince` is the delivery time)
+  and exception records (`status=ALL`, always newest-opened first). A scan stops after 20 pages (2,000 records); a
+  section that hits the cap says so and how far back its figures go.
+- **Time to delivery** runs from the shipment's earliest tracking event of any type (`firstOccurredAt`: the earliest
+  `occurred_at` over all its events, so label creation and ETA updates count) to the delivery event. It is event
+  time, not `createdAt` (when the backend first received an event), and it is not pickup-to-delivery: the list API
+  has no pickup time, and reading each shipment's timeline would cost one request per delivery.
+- **On time** means delivered at or before the ETA the shipment had at delivery (the ETA is frozen at that point).
+  The backend's lateness grace is a server setting the API does not expose, so it is not included.
+- **Exception type colours** (Stalled `#2a78d6`, Late `#eb6834`, Anomaly `#199e70`) are validated as a set: every
+  pair stays distinguishable with colour-vision deficiencies and each has at least 3:1 contrast on white. Charts also
+  carry a legend with totals, a tooltip naming each type and a table view, so colour is never the only cue.
+- Not shown, because the API cannot answer them exactly: state counts over time (no history endpoint), deliveries by
+  `updatedAt` (it changes on any later event), exceptions resolved per day (the list is ordered by opening time).
+- Days are the viewer's local calendar days. At most six analytics requests run at once; figures count as fresh for
+  five minutes and refresh only with the Refresh button.
