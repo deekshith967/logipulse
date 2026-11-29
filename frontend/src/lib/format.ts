@@ -46,3 +46,9 @@ export function fromDateTimeLocal(value: string): string | undefined {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
+
+/** An API enum value as words, e.g. "OUT_FOR_DELIVERY" -> "Out for delivery" (for values without a dedicated label). */
+export function humanizeEnum(value: string): string {
+  const words = value.toLowerCase().split('_').filter(Boolean).join(' ');
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : value;
+}

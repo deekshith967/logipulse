@@ -3,23 +3,24 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F4**. API client and key handling, API configuration page, application shell (routing, sidebar,
-> mobile navigation, badges, shared states) and the **shipments list** (filters, sorting, paging). Overview,
-> shipment details, exceptions and analytics are placeholders until F5-F8 (see `docs/progress.md`).
+> Status: **F5**. API client and key handling, API configuration page, application shell, the shipments list
+> (filters, sorting, paging) and **shipment details** (facts, event timeline, time travel, the shipment's
+> exceptions). Overview, exceptions and analytics are placeholders until F6-F8 (see `docs/progress.md`).
 
 ## Structure
 
 ```
 src/
   api/        client.ts (fetch wrapper), errors.ts (ApiError from problem JSON), types.ts (API types),
-              tenant.ts, shipments.ts (endpoints), queryKeys.ts
+              tenant.ts, shipments.ts, exceptions.ts (endpoints), queryKeys.ts
   auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook),
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              ui/ (Button, Card, Alert, Badge, DateTime, PageHeader, Pagination, States: loading, empty, error)
-  features/   shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query),
-              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F5-F8)
+              ui/ (Button, Card, Alert, Badge, DateTime, JsonView, PageHeader, Pagination, States, Tabs)
+  features/   shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
+              detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
+              settings/ConnectionPage.tsx, NotFoundPage.tsx, placeholders/ (pages built in F6-F8)
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -43,7 +44,7 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/` | redirects to `/overview` | |
 | `/overview` | Overview (F7) | yes |
 | `/shipments` | Shipments list. Query: `state`, `shipmentRef`, `createdFrom`, `createdTo`, `updatedFrom`, `updatedTo`, `sort`, `page` (1-based), `size` | yes |
-| `/shipments/:shipmentRef` | Shipment details (F5) | yes |
+| `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant) | yes |
 | `/exceptions`, `/exceptions/:exceptionId` | Exceptions (F6) | yes |
 | `/analytics` | Analytics (F8) | yes |
 | `/settings/connection` | API configuration | no |
@@ -52,6 +53,10 @@ TypeScript 7 is not yet supported by typescript-eslint.
 Without a key, a protected page sends you to API configuration and brings you back after connecting. URLs only
 ever contain navigation state (filters, refs, ids), never the API key. The API rejects unknown or invalid query
 parameters, so page URLs are parsed into typed state first: unknown or invalid values are dropped, never forwarded.
+
+Refs containing `/` cannot be used in API paths (the server rejects an encoded slash) and the ref `summary` collides
+with `/v1/shipments/summary`. The details page loads such shipments through the exact-ref list filter; their timeline
+and time travel are shown as unavailable for refs with `/` (the backend offers no other route).
 
 ## Requirements
 

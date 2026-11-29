@@ -39,7 +39,8 @@ const MAX_REF_LENGTH = 100;
 /** ISO-8601 with an explicit offset (Z or ±hh:mm), as the API requires. */
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-function validInstant(value: string | null): IsoInstant | undefined {
+/** The value if it is an ISO-8601 instant with an explicit offset (as the API requires), else undefined. */
+export function validInstant(value: string | null): IsoInstant | undefined {
   if (!value || !ISO_WITH_OFFSET.test(value) || Number.isNaN(Date.parse(value))) {
     return undefined;
   }

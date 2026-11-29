@@ -206,6 +206,17 @@
   state fails two tests. End-to-end: six frontend-shaped queries (filters, sorts, paging, millisecond
   `createdFrom`, `%2C` in `sort`) all accepted by the real backend through the Vite proxy.
 
+- F5: shipment details (`/shipments/:ref`). Header (state badge and since), facts, and tabs kept in the URL:
+  timeline (processing order, location, received time, payload as plain-text JSON on demand), time travel
+  (GET .../state?asOf=: presets for first/last event or a local time sent as UTC; `asOf` in the URL so a
+  view can be shared; state then vs now, events applied and after) and the shipment's exceptions of every
+  status. Back link restores the list's filters. Refs with `/` and the ref `summary` are loaded through the
+  exact-ref list filter (the backend returns 400 for `/v1/shipments/A%2FB`, verified end-to-end); timeline
+  and time travel are shown as unavailable for refs with `/`. Accessible tabs (arrow keys). Tests: 64 (+13).
+  Mutation check: requesting the timeline for a `/` ref fails two tests. End-to-end against the real backend:
+  detail, timeline (payload object), time travel with millisecond `Z` and `+05:30` instants, the `/` and
+  `summary` lookups and the exceptions filter all behave as the frontend expects.
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

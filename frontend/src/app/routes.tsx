@@ -6,9 +6,9 @@ import {
   AnalyticsPlaceholder,
   ExceptionsPlaceholder,
   OverviewPlaceholder,
-  ShipmentDetailPlaceholder,
 } from '../features/placeholders/pages.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
+import { ShipmentDetailPage } from '../features/shipments/detail/ShipmentDetailPage.tsx';
 import { ShipmentsPage } from '../features/shipments/ShipmentsPage.tsx';
 
 /**
@@ -26,7 +26,7 @@ export const appRoutes: RouteObject[] = [
         children: [
           { path: 'overview', element: <OverviewPlaceholder /> },
           { path: 'shipments', element: <ShipmentsPage /> },
-          { path: 'shipments/:shipmentRef', element: <ShipmentDetailPlaceholder /> },
+          { path: 'shipments/:shipmentRef', element: <ShipmentDetailPage /> },
           { path: 'exceptions', element: <ExceptionsPlaceholder /> },
           { path: 'exceptions/:exceptionId', element: <ExceptionsPlaceholder /> },
           { path: 'analytics', element: <AnalyticsPlaceholder /> },

@@ -1,4 +1,4 @@
-import type { ShipmentListQuery } from './types.ts';
+import type { ExceptionListQuery, ShipmentListQuery } from './types.ts';
 
 /**
  * TanStack Query keys, in one place so invalidation stays consistent. Keys never contain the API key: changing the
@@ -10,5 +10,12 @@ export const queryKeys = {
   shipments: {
     all: ['shipments'] as const,
     list: (query: ShipmentListQuery) => ['shipments', 'list', query] as const,
+    detail: (shipmentRef: string) => ['shipments', 'detail', shipmentRef] as const,
+    timeline: (shipmentRef: string) => ['shipments', 'detail', shipmentRef, 'timeline'] as const,
+    state: (shipmentRef: string, asOf: string) => ['shipments', 'detail', shipmentRef, 'state', asOf] as const,
+  },
+  exceptions: {
+    all: ['exceptions'] as const,
+    list: (query: ExceptionListQuery) => ['exceptions', 'list', query] as const,
   },
 };

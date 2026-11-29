@@ -2,6 +2,7 @@ import { clsx } from 'clsx';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Shipment, ShipmentSortField, SortDirection } from '../../api/types.ts';
+import type { FromListState } from './detail/ShipmentDetailPage.tsx';
 import { ShipmentStateBadge } from '../../components/status/StatusBadges.tsx';
 import { DateTime } from '../../components/ui/DateTime.tsx';
 import { formatNumber } from '../../lib/format.ts';
@@ -13,7 +14,7 @@ interface Column {
   sortField?: ShipmentSortField;
   /** Hidden below this breakpoint (the table also scrolls horizontally when needed). */
   className?: string;
-  render: (shipment: Shipment) => React.ReactNode;
+  render: (shipment: Shipment, linkState: FromListState) => React.ReactNode;
 }
 
 const COLUMNS: Column[] = [
@@ -21,8 +22,8 @@ const COLUMNS: Column[] = [
     key: 'ref',
     label: 'Reference',
     sortField: 'shipmentRef',
-    render: (s) => (
-      <Link to={`/shipments/${encodeURIComponent(s.shipmentRef)}`} className="font-mono font-medium text-blue-700 hover:underline">
+    render: (s, linkState) => (
+      <Link to={`/shipments/${encodeURIComponent(s.shipmentRef)}`} state={linkState} className="font-mono font-medium text-blue-700 hover:underline">
         {s.shipmentRef}
       </Link>
     ),
@@ -51,10 +52,13 @@ interface ShipmentTableProps {
   sortField: ShipmentSortField;
   sortDirection: SortDirection;
   onSort: (field: ShipmentSortField) => void;
+  /** The list's query string ("?state=..."), handed to the detail page so its back link restores the list. */
+  listSearch: string;
 }
 
 /** Shipments with sortable column headers (aria-sort on the active one). Fewer columns show on small screens. */
-export function ShipmentTable({ shipments, sortField, sortDirection, onSort }: ShipmentTableProps) {
+export function ShipmentTable({ shipments, sortField, sortDirection, onSort, listSearch }: ShipmentTableProps) {
+  const linkState: FromListState = { fromList: listSearch };
   return (
     <div className="overflow-x-auto">
       <table className="min-w-full divide-y divide-slate-200 text-sm">
@@ -90,7 +94,7 @@ export function ShipmentTable({ shipments, sortField, sortDirection, onSort }: S
           {shipments.map((shipment) => (
             <tr key={shipment.shipmentId} className="hover:bg-slate-50">
               {COLUMNS.map((column) => (
-                <td key={column.key} className={clsx('px-4 py-3 text-slate-700', column.className)}>{column.render(shipment)}</td>
+                <td key={column.key} className={clsx('px-4 py-3 text-slate-700', column.className)}>{column.render(shipment, linkState)}</td>
               ))}
             </tr>
           ))}

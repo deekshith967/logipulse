@@ -73,7 +73,13 @@ export function ShipmentsPage() {
 
           {data && data.content.length > 0 && (
             <div aria-busy={shipments.isPlaceholderData || undefined} className={shipments.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
-              <ShipmentTable shipments={data.content} sortField={search.sortField} sortDirection={search.sortDirection} onSort={sortBy} />
+              <ShipmentTable
+                shipments={data.content}
+                sortField={search.sortField}
+                sortDirection={search.sortDirection}
+                onSort={sortBy}
+                listSearch={params.toString() ? `?${params.toString()}` : ''}
+              />
             </div>
           )}
 
