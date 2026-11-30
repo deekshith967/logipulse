@@ -1,17 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
+import { clsx } from 'clsx';
 import { ChevronDown, ChevronRight, MapPin } from 'lucide-react';
 import { useState } from 'react';
+import { listExceptions } from '../../../api/exceptions.ts';
 import { queryKeys } from '../../../api/queryKeys.ts';
 import { getShipmentTimeline, refSupportsSubresources } from '../../../api/shipments.ts';
-import type { TimelineEvent } from '../../../api/types.ts';
+import type { ExceptionListQuery, TimelineEvent } from '../../../api/types.ts';
 import { useApiConnection } from '../../../auth/connection.ts';
 import { Alert } from '../../../components/ui/Alert.tsx';
+import { Badge } from '../../../components/ui/Badge.tsx';
 import { DateTime } from '../../../components/ui/DateTime.tsx';
 import { JsonView } from '../../../components/ui/JsonView.tsx';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States.tsx';
 import { formatNumber, humanizeEnum } from '../../../lib/format.ts';
+import { anomaliesByEvent, type EventAnomaly } from './eventAnomalies.ts';
 
-/** Every stored event of the shipment (GET /v1/shipments/{ref}/timeline), in processing order. */
+/**
+ * Every stored event of the shipment (GET /v1/shipments/{ref}/timeline), in processing order. Events the state machine
+ * did not apply are marked from the shipment's ANOMALY exception records (the timeline API has no per-event flag).
+ */
 export function TimelinePanel({ shipmentRef }: { shipmentRef: string }) {
   const { client } = useApiConnection();
   const supported = refSupportsSubresources(shipmentRef);
@@ -21,6 +28,14 @@ export function TimelinePanel({ shipmentRef }: { shipmentRef: string }) {
     enabled: supported,
     staleTime: 60_000,
   });
+  const anomalyQuery: ExceptionListQuery = { status: 'ALL', type: 'ANOMALY', shipmentRef, page: 0, size: 100 };
+  const anomalyRecords = useQuery({
+    queryKey: queryKeys.exceptions.list(anomalyQuery),
+    queryFn: ({ signal }) => listExceptions(client, anomalyQuery, signal),
+    enabled: supported,
+    staleTime: 60_000,
+  });
+  const anomalies = anomalyRecords.data ? anomaliesByEvent(anomalyRecords.data.content) : NO_ANOMALIES;
 
   if (!supported) {
     return <UnaddressableRef what="The event timeline" />;
@@ -40,21 +55,39 @@ export function TimelinePanel({ shipmentRef }: { shipmentRef: string }) {
       <p className="text-sm text-slate-500">
         {formatNumber(timeline.data.eventCount)} event(s), in the order the state machine applies them (oldest first).
       </p>
+      {anomalyRecords.isError && (
+        <p className="text-xs text-slate-500">Could not check which events were not applied; the events themselves are complete.</p>
+      )}
       <ol aria-label="Event timeline" className="relative flex flex-col gap-5 border-l border-slate-200 pl-6">
-        {timeline.data.events.map((event) => <TimelineItem key={event.eventId} event={event} />)}
+        {timeline.data.events.map((event) => <TimelineItem key={event.eventId} event={event} anomaly={anomalies.get(event.eventId)} />)}
       </ol>
     </div>
   );
 }
 
-function TimelineItem({ event }: { event: TimelineEvent }) {
+const NO_ANOMALIES = new Map<string, EventAnomaly>();
+
+function TimelineItem({ event, anomaly }: { event: TimelineEvent; anomaly?: EventAnomaly }) {
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <li className="relative">
-      <span aria-hidden="true" className="absolute top-1.5 -left-[1.95rem] size-3 rounded-full border-2 border-white bg-blue-600 ring-1 ring-blue-600" />
+      <span
+        aria-hidden="true"
+        className={clsx(
+          'absolute top-1.5 -left-[1.95rem] size-3 rounded-full border-2 border-white ring-1',
+          anomaly?.ignored ? 'bg-amber-500 ring-amber-500' : 'bg-blue-600 ring-blue-600',
+        )}
+      />
       <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-        <p className="font-medium text-slate-900" title={event.eventType}>{humanizeEnum(event.eventType)}</p>
+        <p className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+          <span title={event.eventType}>{humanizeEnum(event.eventType)}</span>
+          {anomaly && (
+            <Badge className="bg-amber-50 text-amber-800 ring-amber-600/30" title={anomaly.kind}>
+              {anomaly.ignored ? `Not applied: ${humanizeEnum(anomaly.kind)}` : 'Expected delivery not used: invalid value'}
+            </Badge>
+          )}
+        </p>
         <p className="text-sm text-slate-600">
           <span className="sr-only">Occurred </span>
           <DateTime value={event.occurredAt} />

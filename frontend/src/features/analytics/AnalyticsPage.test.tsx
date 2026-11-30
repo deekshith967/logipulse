@@ -217,6 +217,8 @@ describe('AnalyticsPage', () => {
     const longest = within(card('Longest in current state')).getAllByRole('row').slice(1);
     expect(longest.map((row) => row.querySelector('a')!.textContent)).toEqual(['X-9d', 'T-5d', 'O-1d']);
     expect(longest[0]).toHaveTextContent('9 d');
+    // The description gives the limit, never a count that disagrees with the 3 rows shown.
+    expect(card('Longest in current state')).toHaveTextContent('The in-progress shipments (up to 10) that have been');
   });
 
   it('defaults to 30 days, ignores an unknown range, and switches range from the picker', async () => {

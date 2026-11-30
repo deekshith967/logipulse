@@ -3,7 +3,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { queryKeys } from '../../../api/queryKeys.ts';
 import { getShipment } from '../../../api/shipments.ts';
-import type { Shipment } from '../../../api/types.ts';
+import type { ExceptionListQuery, Shipment } from '../../../api/types.ts';
 import { useApiConnection } from '../../../auth/connection.ts';
 import { ShipmentStateBadge } from '../../../components/status/StatusBadges.tsx';
 import { Button } from '../../../components/ui/Button.tsx';
@@ -48,6 +48,16 @@ export function ShipmentDetailPage() {
     queryKey: queryKeys.shipments.detail(shipmentRef),
     queryFn: ({ signal }) => getShipment(client, shipmentRef, signal),
   });
+
+  function refresh() {
+    // Header, timeline and time travel (all under the shipment's detail key) ...
+    void queryClient.invalidateQueries({ queryKey: queryKeys.shipments.detail(shipmentRef) });
+    // ... and this shipment's exception lists: the timeline's "not applied" markers and the Exceptions tab.
+    void queryClient.invalidateQueries({
+      queryKey: [...queryKeys.exceptions.all, 'list'],
+      predicate: (query) => (query.queryKey[2] as ExceptionListQuery | undefined)?.shipmentRef === shipmentRef,
+    });
+  }
 
   function select(next: TabKey, nextAsOf: string | undefined = asOf) {
     const search = new URLSearchParams();
@@ -96,7 +106,7 @@ export function ShipmentDetailPage() {
         </div>
         <Button
           variant="secondary"
-          onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.shipments.detail(shipmentRef) })}
+          onClick={refresh}
           disabled={shipment.isFetching}
         >
           <RefreshCw aria-hidden="true" className={shipment.isFetching ? 'size-4 motion-safe:animate-spin' : 'size-4'} />

@@ -210,7 +210,7 @@ export function AnalyticsPage() {
           )}
         </Section>
 
-        <Section title="Longest in current state" description={`The ${LONGEST_COUNT} in-progress shipments that have been in their current state longest (pending shipments have no state change yet).`} query={longest} className="xl:col-span-2">
+        <Section title="Longest in current state" description={`The in-progress shipments (up to ${LONGEST_COUNT}) that have been in their current state longest (pending shipments have no state change yet).`} query={longest} className="xl:col-span-2">
           {(shipments) => shipments.length === 0 ? <EmptyState icon={ShieldCheck} title="No shipments in progress" /> : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

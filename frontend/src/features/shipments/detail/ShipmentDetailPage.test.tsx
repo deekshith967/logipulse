@@ -2,7 +2,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import type { HistoricalState, Shipment, ShipmentTimeline } from '../../../api/types.ts';
+import { queryKeys } from '../../../api/queryKeys.ts';
+import type { ExceptionRecord, HistoricalState, Shipment, ShipmentTimeline } from '../../../api/types.ts';
 import { apiUrl, server } from '../../../test/server.ts';
 import { connectedKeyStore, renderApp } from '../../../test/utils.tsx';
 
@@ -38,11 +39,26 @@ function historical(asOf: string): HistoricalState {
   };
 }
 
-function baseHandlers(shipment: Shipment = SHIPMENT) {
+function anomaly(id: string, eventId: string, kind: string, conditionClearedAt: string | null = null): ExceptionRecord {
+  return {
+    id, shipmentId: SHIPMENT.shipmentId, shipmentRef: 'SHP-1', type: 'ANOMALY', detectionKey: `EVENT=${eventId}`, status: 'OPEN',
+    details: { kind, stateBefore: 'DELIVERED', eventId, eventType: 'PICKED_UP', occurredAt: '2026-09-01T09:00:00Z', eventFingerprint: 'f' },
+    openedAt: '2026-09-01T12:06:00Z', acknowledgedAt: null, acknowledgedBy: null, resolvedAt: null, resolvedBy: null,
+    resolutionNote: null, conditionClearedAt,
+  };
+}
+
+/** The timeline also loads the shipment's ANOMALY records, to mark events the state machine did not apply. */
+function anomalyHandler(records: ExceptionRecord[] = []) {
+  return http.get(apiUrl('/v1/exceptions'), () => HttpResponse.json({ content: records, page: 0, size: 100, totalElements: records.length, totalPages: records.length ? 1 : 0 }));
+}
+
+function baseHandlers(shipment: Shipment = SHIPMENT, anomalies: ExceptionRecord[] = []) {
   server.use(
     http.get(apiUrl('/v1/tenant'), () => HttpResponse.json({ id: 't', name: 'Acme', createdAt: '2026-01-01T00:00:00Z' })),
     http.get(apiUrl(`/v1/shipments/${encodeURIComponent(shipment.shipmentRef)}`), () => HttpResponse.json(shipment)),
     http.get(apiUrl(`/v1/shipments/${encodeURIComponent(shipment.shipmentRef)}/timeline`), () => HttpResponse.json({ ...TIMELINE, shipmentRef: shipment.shipmentRef })),
+    anomalyHandler(anomalies),
   );
 }
 
@@ -69,6 +85,61 @@ describe('ShipmentDetailPage', () => {
     expect(payload).toHaveTextContent('"weightKg": 12.5');
     expect(payload).toHaveTextContent('<img src=x onerror=alert(1)>');
     expect(document.querySelector('img')).toBeNull(); // shown as text, never as markup
+  });
+
+  it('marks the events the state machine did not apply, from the shipment anomaly records', async () => {
+    baseHandlers();
+    let query = '';
+    server.use(http.get(apiUrl('/v1/exceptions'), ({ request }) => {
+      query = new URL(request.url).search;
+      return HttpResponse.json({
+        content: [
+          anomaly('a1', 'e1', 'AFTER_TERMINAL'),
+          anomaly('a2', 'e2', 'INVALID_TRANSITION', '2026-09-02T00:00:00Z'), // condition cleared: no longer describes e2
+          { ...anomaly('s1', 'e2', 'AFTER_TERMINAL'), type: 'STALLED', details: { state: 'IN_TRANSIT', frontier: '2026-09-01T12:00:00Z', threshold: 'PT48H', progressPointEventId: 'e2', progressPointFingerprint: 'f' } },
+        ],
+        page: 0, size: 100, totalElements: 3, totalPages: 1,
+      });
+    }));
+    renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
+
+    const timeline = await main().findByRole('list', { name: 'Event timeline' });
+    const [first, second] = within(timeline).getAllByRole('listitem');
+    expect(await within(first!).findByText('Not applied: After terminal')).toHaveAttribute('title', 'AFTER_TERMINAL');
+    expect(within(second!).queryByText(/Not applied/)).not.toBeInTheDocument();
+    expect(query).toBe('?status=ALL&type=ANOMALY&shipmentRef=SHP-1&page=0&size=100');
+  });
+
+  it('labels an applied event whose expected delivery was invalid, and still shows the timeline if anomalies fail to load', async () => {
+    baseHandlers(SHIPMENT, [anomaly('a1', 'e2', 'INVALID_ESTIMATED_DELIVERY')]);
+    const first = renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
+    const timeline = await main().findByRole('list', { name: 'Event timeline' });
+    expect(await within(timeline).findByText('Expected delivery not used: invalid value')).toBeInTheDocument();
+    expect(within(timeline).queryByText(/Not applied/)).not.toBeInTheDocument();
+    first.unmount();
+
+    server.use(http.get(apiUrl('/v1/exceptions'), () => HttpResponse.json({ title: 'Internal Server Error', status: 500 }, { status: 500, headers: { 'Content-Type': 'application/problem+json' } })));
+    renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
+    expect(await main().findByText(/Could not check which events were not applied/)).toBeInTheDocument();
+    expect(within(main().getByRole('list', { name: 'Event timeline' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('Refresh also reloads the anomaly markers, without touching other shipments\' exception lists', async () => {
+    baseHandlers(); // no anomalies yet
+    const user = userEvent.setup();
+    const { queryClient } = renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
+    const timeline = await main().findByRole('list', { name: 'Event timeline' });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(within(timeline).queryByText(/Not applied/)).not.toBeInTheDocument();
+    const otherShipment = queryKeys.exceptions.list({ status: 'ALL', shipmentRef: 'OTHER', page: 0, size: 100 });
+    queryClient.setQueryData(otherShipment, { content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 });
+
+    // The worker has since recorded an anomaly for e1.
+    server.use(anomalyHandler([anomaly('a1', 'e1', 'AFTER_TERMINAL')]));
+    await user.click(main().getByRole('button', { name: 'Refresh' }));
+
+    expect(await within(main().getByRole('list', { name: 'Event timeline' })).findByText('Not applied: After terminal')).toBeInTheDocument();
+    expect(queryClient.getQueryState(otherShipment)?.isInvalidated).toBe(false);
   });
 
   it('shows "Shipment not found" for an unknown or other-tenant ref', async () => {
@@ -173,6 +244,7 @@ describe('ShipmentDetailPage', () => {
       http.get(apiUrl('/v1/tenant'), () => HttpResponse.json({ id: 't', name: 'Acme', createdAt: '2026-01-01T00:00:00Z' })),
       http.get(apiUrl('/v1/shipments'), () => HttpResponse.json({ content: [summaryRef], page: 0, size: 1, totalElements: 1, totalPages: 1, sort: 'createdAt,desc' })),
       http.get(apiUrl('/v1/shipments/summary/timeline'), () => HttpResponse.json({ ...TIMELINE, shipmentRef: 'summary' })),
+      anomalyHandler(),
     );
     renderApp('/shipments/summary', { keyStore: connectedKeyStore() });
     expect(await main().findByRole('list', { name: 'Event timeline' })).toBeInTheDocument();
