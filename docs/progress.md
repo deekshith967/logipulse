@@ -334,8 +334,27 @@
 - Same origin only (the backend has no CORS); the API key travels only in the X-API-Key header and lives in memory
   and this tab's session storage.
 - CI checks the backend and the frontend on every push and pull request.
-- Open follow-ups: enforce the last-active-key rule in the backend (a small backend change), and optionally
-  server-side key handling (a backend-for-frontend) for production.
+- Open follow-ups: optionally server-side key handling (a backend-for-frontend) for production. (The
+  last-active-key rule is now enforced by the backend, see below.)
+
+## Backend: last-active-key protection
+- `DELETE /v1/api-keys/{id}` refuses to revoke a tenant's last active key with 409 problem+json ("This is the
+  tenant's last active API key. Create another key before revoking it."); the key keeps working. Other responses
+  are unchanged: 204 (revoked, or already revoked), 404 (unknown or another tenant's id, also when it is that
+  tenant's last key), 401. Revoking the calling key is still allowed while another key is active. No migration,
+  no dependency change, no frontend change (the F9/F10 page already shows a 409's detail).
+- Concurrency: a count followed by an update is not safe under READ COMMITTED (two revocations of different keys
+  each see two active keys and update different rows). `ApiKeyService.revoke` therefore first locks the tenant's
+  row (`FOR NO KEY UPDATE`), then loads the key, returns at once if it is already revoked, counts active keys and
+  refuses at one. `FOR NO KEY UPDATE` was chosen over `FOR UPDATE` because foreign-key checks take
+  `FOR KEY SHARE`, so issuing keys and ingesting events for the tenant never wait for a revocation.
+- Tests: +14 (four existing tests now issue a spare key before revoking). `ApiKeyConcurrentRevocationTest`
+  forces the dangerous interleaving (another transaction holds the lock and has revoked key A, uncommitted;
+  revoking B waits on the lock, seen in `pg_stat_activity`, then refuses), revokes every key of a tenant at once
+  (20 rounds, exactly one survives), revokes one key from five threads (all 204, the other key stays), revokes
+  while issuing (never zero keys), and checks the lock does not block issuing. Mutation checks, each failing a
+  test: no tenant lock, no count, counting revoked keys, `FOR UPDATE` instead of `FOR NO KEY UPDATE`, the
+  already-revoked check moved after the count.
 
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,

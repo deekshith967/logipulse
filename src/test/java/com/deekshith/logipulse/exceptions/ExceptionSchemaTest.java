@@ -199,6 +199,7 @@ class ExceptionSchemaTest extends PostgresIntegrationTest {
 	void revokedActorKeysRemainValidHistoricalReferencesAndCannotBeDeleted() {
 		UUID id = UUID.randomUUID();
 		rec().set("id", id).acknowledged(OPENED.plusSeconds(60), actorKey).insert();
+		apiKeys.issue(tenant, "spare"); // the last active key cannot be revoked
 		apiKeys.revoke(tenant, actorKey);
 
 		UUID storedActor = jdbc.sql("select acknowledged_by_key_id from exception_records where id = :id").param("id", id)

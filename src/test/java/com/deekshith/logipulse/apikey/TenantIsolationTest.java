@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -160,6 +161,52 @@ class TenantIsolationTest extends PostgresIntegrationTest {
 		mvc.perform(get("/v1/api-keys/" + second.key().getId()).header(HEADER, keyA.plaintext()))
 			.andExpect(jsonPath("$.active").value(false))
 			.andExpect(jsonPath("$.revokedAt").value("2026-01-01T00:00:00Z"));
+	}
+
+	@Test
+	void lastActiveKeyCannotBeRevokedAndKeepsWorking() throws Exception {
+		mvc.perform(delete("/v1/api-keys/" + keyA.key().getId()).header(HEADER, keyA.plaintext()))
+			.andExpect(status().isConflict())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.detail")
+				.value("This is the tenant's last active API key. Create another key before revoking it."))
+			.andExpect(jsonPath("$.instance").value("/v1/api-keys/" + keyA.key().getId()));
+
+		mvc.perform(get("/v1/tenant").header(HEADER, keyA.plaintext())).andExpect(status().isOk());
+		mvc.perform(get("/v1/api-keys/" + keyA.key().getId()).header(HEADER, keyA.plaintext()))
+			.andExpect(jsonPath("$.active").value(true))
+			.andExpect(jsonPath("$.revokedAt").doesNotExist());
+	}
+
+	@Test
+	void callingKeyCanRevokeItselfWhileAnotherKeyIsActive() throws Exception {
+		IssuedApiKey second = apiKeys.issue(tenantA, "second");
+
+		mvc.perform(delete("/v1/api-keys/" + keyA.key().getId()).header(HEADER, keyA.plaintext()))
+			.andExpect(status().isNoContent());
+
+		mvc.perform(get("/v1/tenant").header(HEADER, keyA.plaintext())).andExpect(status().isUnauthorized());
+		mvc.perform(get("/v1/tenant").header(HEADER, second.plaintext())).andExpect(status().isOk());
+		// The remaining key is now the last one.
+		mvc.perform(delete("/v1/api-keys/" + second.key().getId()).header(HEADER, second.plaintext()))
+			.andExpect(status().isConflict());
+	}
+
+	@Test
+	void revokingWithoutAKeyIsUnauthorizedAndChangesNothing() throws Exception {
+		apiKeys.issue(tenantA, "second");
+
+		mvc.perform(delete("/v1/api-keys/" + keyA.key().getId())).andExpect(status().isUnauthorized());
+
+		assertThat(apiKeys.get(tenantA, keyA.key().getId()).isActive()).isTrue();
+	}
+
+	@Test
+	void unknownKeyIsNotFoundEvenForALoneKey() throws Exception {
+		mvc.perform(delete("/v1/api-keys/" + UUID.randomUUID()).header(HEADER, keyA.plaintext()))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.detail").value("API key not found."));
 	}
 
 	@Test

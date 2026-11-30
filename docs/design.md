@@ -668,3 +668,29 @@ tables.
   - ACTIVE (also with a type filter), ALL and every single status.
 - An index-ordered plan keeps the C-collation tie-break.
 - Removing each V5 index makes its test fail.
+
+## 16. API-key revocation: the last active key
+
+Invariant: the normal API never leaves a tenant without an active API key. Every request needs one and the
+bootstrap command only creates new tenants, so a tenant without a key could never be recovered through the API.
+
+`ApiKeyService.revoke(tenantId, keyId)`, in one READ COMMITTED transaction:
+1. `select id from tenants where id = :tenantId for no key update`. No row: 404 (no tenant, so no key).
+2. Load the key scoped to the tenant. Unknown or another tenant's id: 404, the same as today, so a caller never
+   learns that another tenant's key exists or is its last.
+3. Already revoked: 204 with no change (the first `revoked_at` is kept), whatever the count.
+4. Count the tenant's active keys (`revoked_at is null`). At most one: 409 problem+json, nothing changes.
+5. Set `revoked_at` from the clock; commit releases the lock.
+
+Why the lock: without it two revocations of different keys can each count two active keys and update different
+rows, so neither waits and both commit (write skew). Serialising every revocation of a tenant on the tenant row
+means each later revocation's count, a new statement under READ COMMITTED, sees what the previous one
+committed. The lock lives on `tenants`, so no migration is needed.
+
+Why `FOR NO KEY UPDATE`: inserts that reference the tenant (keys, events, shipments, exception records) take
+`FOR KEY SHARE` in their foreign-key checks; that mode conflicts with `FOR UPDATE` but not with
+`FOR NO KEY UPDATE`, so only revocations queue behind each other. Issuing a key concurrently can only add an
+active key; at worst a revocation is refused because the new key had not committed yet.
+
+Out of scope: direct SQL (and test fixtures) can still revoke or delete keys; the rule is enforced in the
+service, not by a database constraint.

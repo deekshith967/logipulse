@@ -106,6 +106,7 @@ class ApiKeyServiceTest extends PostgresIntegrationTest {
 
 	@Test
 	void revokedKeyIsRejectedAndRevocationUsesClock() {
+		apiKeys.issue(tenantA, "spare");
 		IssuedApiKey issued = apiKeys.issue(tenantA, "to revoke");
 		Instant revokedAt = clock.advance(Duration.ofMinutes(5));
 
@@ -123,12 +124,81 @@ class ApiKeyServiceTest extends PostgresIntegrationTest {
 
 	@Test
 	void revokeIsIdempotentAndKeepsFirstRevocationTime() {
+		apiKeys.issue(tenantA, "spare");
 		IssuedApiKey issued = apiKeys.issue(tenantA, "twice");
 		Instant first = clock.advance(Duration.ofSeconds(1));
 		apiKeys.revoke(tenantA, issued.key().getId());
 		clock.advance(Duration.ofHours(1));
 
 		assertThat(apiKeys.revoke(tenantA, issued.key().getId()).getRevokedAt()).isEqualTo(first);
+	}
+
+	@Test
+	void lastActiveKeyCannotBeRevokedAndNothingChanges() {
+		IssuedApiKey only = apiKeys.issue(tenantA, "only");
+
+		assertThatThrownBy(() -> apiKeys.revoke(tenantA, only.key().getId()))
+			.isInstanceOf(LastActiveApiKeyException.class);
+
+		assertThat(apiKeys.authenticate(only.plaintext())).isPresent();
+		assertThat(revokedAt(only)).isNull();
+	}
+
+	@Test
+	void revokedKeysDoNotCountAsActive() {
+		IssuedApiKey first = apiKeys.issue(tenantA, "first");
+		IssuedApiKey second = apiKeys.issue(tenantA, "second");
+		IssuedApiKey third = apiKeys.issue(tenantA, "third");
+		apiKeys.revoke(tenantA, first.key().getId());
+		apiKeys.revoke(tenantA, second.key().getId());
+
+		// Three keys exist, but only one is active.
+		assertThatThrownBy(() -> apiKeys.revoke(tenantA, third.key().getId()))
+			.isInstanceOf(LastActiveApiKeyException.class);
+		assertThat(apiKeys.authenticate(third.plaintext())).isPresent();
+	}
+
+	@Test
+	void alreadyRevokedKeyStaysIdempotentWhenOnlyOneActiveKeyRemains() {
+		IssuedApiKey remaining = apiKeys.issue(tenantA, "remaining");
+		IssuedApiKey revoked = apiKeys.issue(tenantA, "revoked");
+		Instant first = clock.advance(Duration.ofSeconds(1));
+		apiKeys.revoke(tenantA, revoked.key().getId());
+		clock.advance(Duration.ofHours(1));
+
+		// One active key left: revoking the already revoked key is still a no-op, not a conflict.
+		assertThat(apiKeys.revoke(tenantA, revoked.key().getId()).getRevokedAt()).isEqualTo(first);
+		assertThat(apiKeys.authenticate(remaining.plaintext())).isPresent();
+	}
+
+	@Test
+	void unknownKeyOrTenantIsNotFound() {
+		apiKeys.issue(tenantA, "a1");
+		apiKeys.issue(tenantA, "a2");
+
+		assertThatThrownBy(() -> apiKeys.revoke(tenantA, UUID.randomUUID())).isInstanceOf(ApiKeyNotFoundException.class);
+		assertThatThrownBy(() -> apiKeys.revoke(UUID.randomUUID(), UUID.randomUUID()))
+			.isInstanceOf(ApiKeyNotFoundException.class);
+	}
+
+	@Test
+	void anotherTenantsOnlyKeyIsNotFoundNotConflict() {
+		apiKeys.issue(tenantA, "a1");
+		apiKeys.issue(tenantA, "a2");
+		IssuedApiKey bOnly = apiKeys.issue(tenantB, "b only");
+
+		// Tenant A must not learn that the id exists, nor that it is B's last key.
+		assertThatThrownBy(() -> apiKeys.revoke(tenantA, bOnly.key().getId()))
+			.isInstanceOf(ApiKeyNotFoundException.class);
+		assertThat(revokedAt(bOnly)).isNull();
+	}
+
+	private OffsetDateTime revokedAt(IssuedApiKey issued) {
+		return jdbc.sql("select revoked_at from api_keys where id = :id")
+			.param("id", issued.key().getId())
+			.query(OffsetDateTime.class)
+			.list()
+			.get(0); // the column may be null, so not single()
 	}
 
 	@Test

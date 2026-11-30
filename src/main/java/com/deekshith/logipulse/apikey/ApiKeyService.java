@@ -63,14 +63,38 @@ public class ApiKeyService {
 		return keys.findForTenant(tenantId, keyId).orElseThrow(() -> new ApiKeyNotFoundException(keyId));
 	}
 
+	/**
+	 * Revokes (never deletes) a key of the tenant. Invariant: a tenant is never left without an active key through
+	 * this method, also under concurrent calls.
+	 * <ol>
+	 * <li>Lock the tenant's row first. Every revocation takes this same lock, so for one tenant they run one at a
+	 * time; under READ COMMITTED each later statement then sees what the previous revocation committed. A plain count
+	 * followed by an update is not enough: two revocations of different keys would each count two active keys,
+	 * update different rows (no row-lock conflict) and leave none.</li>
+	 * <li>Load the key, scoped to the tenant (unknown or another tenant's id: {@link ApiKeyNotFoundException}).</li>
+	 * <li>Already revoked: nothing to do (idempotent; the first revocation time is kept), whatever the count.</li>
+	 * <li>Count the tenant's active keys; if this is the last one, {@link LastActiveApiKeyException} and nothing
+	 * changes.</li>
+	 * <li>Revoke; the lock is released when the transaction commits.</li>
+	 * </ol>
+	 * Issuing a key concurrently only adds an active key, so it cannot break the invariant (at worst a revocation is
+	 * refused because the new key has not committed yet).
+	 */
 	@Transactional
 	public ApiKey revoke(UUID tenantId, UUID keyId) {
-		ApiKey key = keys.findForTenant(tenantId, keyId).orElseThrow(() -> new ApiKeyNotFoundException(keyId));
-		boolean wasActive = key.isActive();
-		key.revoke(clock.instant());
-		if (wasActive) {
-			log.info("Revoked API key {} for tenant {}", key.getKeyPrefix(), tenantId);
+		if (!keys.lockTenantForKeyChanges(tenantId)) {
+			throw new ApiKeyNotFoundException(keyId); // no such tenant, so no such key
 		}
+		ApiKey key = keys.findForTenant(tenantId, keyId).orElseThrow(() -> new ApiKeyNotFoundException(keyId));
+		if (!key.isActive()) {
+			return key;
+		}
+		if (keys.countActive(tenantId) <= 1) {
+			log.info("Refused to revoke API key {} for tenant {}: it is the last active key", key.getKeyPrefix(), tenantId);
+			throw new LastActiveApiKeyException(keyId);
+		}
+		key.revoke(clock.instant());
+		log.info("Revoked API key {} for tenant {}", key.getKeyPrefix(), tenantId);
 		return key;
 	}
 
