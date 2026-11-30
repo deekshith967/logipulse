@@ -403,18 +403,40 @@
   the analytics text sits above the 7 rows, Refresh re-requests the anomaly list, no overflow at 375 px, no console
   errors. CI on main after the merge (run #28): backend 361 tests, frontend 163 tests, lint, typecheck and build.
 
+## Demo data script
+- `scripts/seed-demo-data.ps1` (written for Windows PowerShell 5.1 and PowerShell 7; tested on 5.1) recreates the
+  dataset used for the PR #8
+  review on any existing tenant: 10 shipments and 30 events, the same scenarios, with event times relative to the
+  start of the current UTC hour instead of fixed dates, and references `DEMO-1001` ... `DEMO-1010` (configurable with
+  `-RefPrefix`). It replaces the one-off local script, which was tied to the Acme tenant and to one day.
+- Safety: the key is read with a hidden prompt (or passed as a SecureString), shown only by prefix and never stored;
+  only localhost backends are accepted; nothing is sent until the user types `yes` (or, for automation, passes the
+  exact tenant name); if any demo reference already exists for the tenant, nothing is sent; one stable
+  Idempotency-Key per prefix (an identical batch is replayed, a different one refused with 409); no deletes, resets or
+  tenant creation. `-DryRun` shows the plan with no key and no request. Exit codes: 0 seeded and verified, 1 failed,
+  2 nothing sent.
+- Verification by the script itself: the ingestion counts, every shipment's state, state-since time, ETA, first and
+  last event and event counts, and the 4 expected exceptions (waiting up to 60 s for the worker).
+- Tested against a throwaway backend and database only (two throwaway tenants), never the development database:
+  non-localhost URL refused before any prompt, backend down, malformed key, unknown key (401), wrong confirmation (0
+  rows), first run (10 shipments, 30 events, 4 exceptions), rerun refused with nothing sent, the same references in a
+  second tenant, and a second set with another prefix; the script's own checks printed 63 PASS and 0 FAIL, and no key
+  appeared in its output or the backend logs. Not automated: the two interactive prompts, because Windows PowerShell
+  reads them from the console and not from redirected input (the hidden-key prompt is the same call as in the original
+  script, which worked; the "type yes" prompt is a plain `Read-Host`). Only Windows PowerShell 5.1 was tested
+  (PowerShell 7 was not installed). A bug found by these tests was fixed first: `-ConfirmTenantName` was ignored
+  inside the script's main function.
+
 ## Next
 Recommended order (from the read-only review after PR #8; the README and frontend/README were then updated to
-describe the whole product):
-1. A committed, safe demo-data script (hidden key prompt, localhost only, idempotent), so anyone can reproduce a
-   realistic dashboard.
-2. Deployment packaging: backend container image, a reverse proxy that serves `frontend/dist/` and forwards `/v1`
+describe the whole product, and the demo-data script followed):
+1. Deployment packaging: backend container image, a reverse proxy that serves `frontend/dist/` and forwards `/v1`
    with security headers and a Content Security Policy, a full-stack compose file, a production profile and a
    non-owner database role.
-3. Operational hardening: idempotency-record expiry, metrics and request IDs, rate limiting at the proxy.
-4. Contract and end-to-end tests: an API contract (OpenAPI or contract tests) to catch drift between the hand-written
+2. Operational hardening: idempotency-record expiry, metrics and request IDs, rate limiting at the proxy.
+3. Contract and end-to-end tests: an API contract (OpenAPI or contract tests) to catch drift between the hand-written
    frontend types and the backend; a small browser smoke test and automated accessibility checks in CI.
-5. Domain features: bulk projection recompute command, per-tenant thresholds, business-day calendar, timeline
+4. Domain features: bulk projection recompute command, per-tenant thresholds, business-day calendar, timeline
    pagination, server-side key handling (a backend-for-frontend).
 
 ## Decisions
