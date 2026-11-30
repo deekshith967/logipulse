@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
+import { queryKeys } from '../../../api/queryKeys.ts';
 import type { ExceptionRecord, HistoricalState, Shipment, ShipmentTimeline } from '../../../api/types.ts';
 import { apiUrl, server } from '../../../test/server.ts';
 import { connectedKeyStore, renderApp } from '../../../test/utils.tsx';
@@ -121,6 +122,24 @@ describe('ShipmentDetailPage', () => {
     renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
     expect(await main().findByText(/Could not check which events were not applied/)).toBeInTheDocument();
     expect(within(main().getByRole('list', { name: 'Event timeline' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('Refresh also reloads the anomaly markers, without touching other shipments\' exception lists', async () => {
+    baseHandlers(); // no anomalies yet
+    const user = userEvent.setup();
+    const { queryClient } = renderApp('/shipments/SHP-1', { keyStore: connectedKeyStore() });
+    const timeline = await main().findByRole('list', { name: 'Event timeline' });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(within(timeline).queryByText(/Not applied/)).not.toBeInTheDocument();
+    const otherShipment = queryKeys.exceptions.list({ status: 'ALL', shipmentRef: 'OTHER', page: 0, size: 100 });
+    queryClient.setQueryData(otherShipment, { content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 });
+
+    // The worker has since recorded an anomaly for e1.
+    server.use(anomalyHandler([anomaly('a1', 'e1', 'AFTER_TERMINAL')]));
+    await user.click(main().getByRole('button', { name: 'Refresh' }));
+
+    expect(await within(main().getByRole('list', { name: 'Event timeline' })).findByText('Not applied: After terminal')).toBeInTheDocument();
+    expect(queryClient.getQueryState(otherShipment)?.isInvalidated).toBe(false);
   });
 
   it('shows "Shipment not found" for an unknown or other-tenant ref', async () => {
