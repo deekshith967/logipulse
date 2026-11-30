@@ -40,6 +40,25 @@ class ApiKeyRepository {
 			.findFirst();
 	}
 
+	/**
+	 * Locks the tenant's row for the rest of the transaction, so changes to the tenant's set of active keys happen one
+	 * at a time. {@code FOR NO KEY UPDATE} (not {@code FOR UPDATE}) does not conflict with the {@code FOR KEY SHARE}
+	 * lock that foreign-key checks take, so inserts that reference the tenant (shipments, events, keys) never wait for
+	 * it; two revocations for the same tenant do. Returns false if the tenant does not exist.
+	 */
+	boolean lockTenantForKeyChanges(UUID tenantId) {
+		return !em.createNativeQuery("select id from tenants where id = :tenantId for no key update")
+			.setParameter("tenantId", tenantId)
+			.getResultList()
+			.isEmpty();
+	}
+
+	long countActive(UUID tenantId) {
+		return em.createQuery("select count(k) from ApiKey k where k.tenantId = :tenantId and k.revokedAt is null", Long.class)
+			.setParameter("tenantId", tenantId)
+			.getSingleResult();
+	}
+
 	List<ApiKey> listForTenant(UUID tenantId) {
 		return em.createQuery("select k from ApiKey k where k.tenantId = :tenantId order by k.createdAt, k.id", ApiKey.class)
 			.setParameter("tenantId", tenantId)

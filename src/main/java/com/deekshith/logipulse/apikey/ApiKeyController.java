@@ -57,7 +57,10 @@ class ApiKeyController {
 					issued.plaintext()));
 	}
 
-	/** Revokes (never deletes) the key. Idempotent. A tenant may revoke the key it is calling with. */
+	/**
+	 * Revokes (never deletes) the key: 204, also when it was already revoked (idempotent). A tenant may revoke the key
+	 * it is calling with, but never its last active key (409), even under concurrent requests.
+	 */
 	@DeleteMapping("/{id}")
 	ResponseEntity<Void> revoke(@PathVariable UUID id) {
 		apiKeys.revoke(TenantContext.requireTenantId(), id);
@@ -67,6 +70,12 @@ class ApiKeyController {
 	@ExceptionHandler(ApiKeyNotFoundException.class)
 	ProblemDetail notFound() {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "API key not found.");
+	}
+
+	@ExceptionHandler(LastActiveApiKeyException.class)
+	ProblemDetail lastActiveKey() {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+				"This is the tenant's last active API key. Create another key before revoking it.");
 	}
 
 	record CreateApiKeyRequest(@NotBlank @Size(max = ApiKey.MAX_LABEL_LENGTH) String label) {

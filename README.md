@@ -170,6 +170,18 @@ Content-Type: application/problem+json
 Keys can be issued (rotation) and revoked by the tenant itself: `POST /v1/api-keys {"label":"ci"}` (the
 response is the only one that ever contains the plaintext key) and `DELETE /v1/api-keys/{id}`.
 
+Revoking returns 204, also when the key was already revoked. A tenant may revoke the key it is calling with, but
+never its last active key: that returns 409 and the key keeps working, because no request could ever get a new
+key afterwards. Revocations for one tenant are serialised by a row lock on the tenant, so two concurrent
+revocations cannot both succeed and leave it without a key.
+
+```http
+HTTP/1.1 409
+Content-Type: application/problem+json
+
+{"type":"about:blank","title":"Conflict","status":409,"detail":"This is the tenant's last active API key. Create another key before revoking it.","instance":"/v1/api-keys/{id}"}
+```
+
 ## API
 
 All errors are RFC 9457 `application/problem+json`. Another tenant's resource always returns the same 404 as
@@ -341,7 +353,7 @@ request on Ubuntu with Java 17.
   tens to hundreds of events per shipment; the timeline is not paginated. Listings use OFFSET paging with
   an index for the default orders (V5); each list request also counts the matching rows, which grows with
   the tenant's size, and very deep pages and the non-default sort fields are not index-backed.
-- **API**: no admin API for tenants (use the bootstrap profile); a tenant can revoke its own last key; no
+- **API**: no admin API for tenants (use the bootstrap profile); no
   rate limiting; refs containing `/` are only reachable via `?shipmentRef=`, and a shipment literally named
   `summary` has no detail route (use the list filter).
 - **Deliberately out of scope**: Spring Security, message brokers, caches and cloud services.

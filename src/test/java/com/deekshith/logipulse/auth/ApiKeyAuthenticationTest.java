@@ -103,6 +103,7 @@ class ApiKeyAuthenticationTest extends PostgresIntegrationTest {
 	@Test
 	void revokedKeyIsRejected() throws Exception {
 		mvc.perform(get("/v1/tenant").header(HEADER, key.plaintext())).andExpect(status().isOk());
+		apiKeys.issue(tenant.getId(), "spare"); // the last active key cannot be revoked
 
 		apiKeys.revoke(tenant.getId(), key.key().getId());
 
