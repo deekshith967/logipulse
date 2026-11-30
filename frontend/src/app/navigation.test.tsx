@@ -82,8 +82,11 @@ describe('navigation without a connected key', () => {
 
     for (const { label, path, heading: title } of SIDEBAR) {
       await user.click(within(sidebar()).getByRole('link', { name: label }));
-      await waitFor(() => expect(router.state.location.pathname).toBe(path));
-      expect(heading()).toHaveTextContent(title);
+      // The router's location changes before React has drawn the new page: wait for both.
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe(path);
+        expect(heading()).toHaveTextContent(title);
+      });
       expect(document.title).toBe(`${title} · LogiPulse`);
       expect(within(sidebar()).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page');
       expect(prompt()).toHaveTextContent(`Connect an API key to view ${title}`);
@@ -144,9 +147,10 @@ describe('navigation without a connected key', () => {
     await user.type(screen.getByLabelText('API key'), TEST_API_KEY);
     await user.click(screen.getByRole('button', { name: 'Connect' }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/shipments'));
+    // Wait for the page itself, not only the router's location (which changes before React draws the page).
+    await waitFor(() => expect(heading()).toHaveTextContent('Shipments'));
+    expect(router.state.location.pathname).toBe('/shipments');
     expect(router.state.location.search).toBe('?state=IN_TRANSIT');
-    expect(heading()).toHaveTextContent('Shipments');
     expect(prompt()).not.toBeInTheDocument();
     expect(await screen.findByText('No shipments match these filters')).toBeInTheDocument();
   });

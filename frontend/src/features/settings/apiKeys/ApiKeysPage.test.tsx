@@ -218,7 +218,10 @@ describe('ApiKeysPage', () => {
     expect(confirm).toHaveTextContent('This browser is using this key');
     await user.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/connection'));
+    // Wait for the connection page to be drawn: for one render the page shows the in-place prompt (with the same
+    // message) before the navigation lands, and an element found there would be gone a moment later.
+    expect(await screen.findByRole('heading', { level: 1, name: 'API configuration' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/settings/connection');
     expect(keyStore.get()).toBeNull();
     expect(api.of('DELETE').map((c) => c.path)).toEqual(['/v1/api-keys/current']);
     expect(await screen.findByText(/You revoked the key this browser was using/)).toBeInTheDocument();
