@@ -375,10 +375,47 @@
   revoking the own key. Browser check: without a key against the running dev app (all six links, direct addresses,
   phone width without page overflow); with a key against a throwaway backend and database (all pages, reloads,
   filters kept, 404).
+- Follow-up in the same PR: the first CI runs failed on timing, not on the fix. Three assertions waited only for the
+  router's location and then read the page, but React Router updates its location before React draws the new route,
+  so slower runners still showed the old page. They now wait for the new page's heading (tests only); locally the
+  suite then passed 15 runs in a row and 6 runs under parallel load, where it had failed 2 of 8 before.
+
+## Frontend fixes: UI review (PR #8)
+- Context: Acme, the first tenant of the local development database, was seeded through `POST /v1/events` with 10
+  shipments and 30 events covering seven of the ten states (delivered, in transit, out for delivery, delivery
+  failed, exception, returned, label created) and 4 exceptions (2 STALLED, 1 LATE, 1 ANOMALY). A local script did this
+  (hidden key prompt, localhost only, one fixed Idempotency-Key, replay verified); it is not in the repository. A
+  read-only walkthrough of every page against that data found two gaps, and its review found a third.
+- Analytics: "Longest in current state" said "The 10 in-progress shipments" while 7 were listed (it printed the list
+  limit as a count). It now reads "The in-progress shipments (up to 10) ...".
+- Shipment timeline: the header said "4 (1 ignored)" but nothing showed which event was not applied. The timeline
+  API has no per-event flag, so the timeline now also loads the shipment's ANOMALY exception records (read-only) and
+  marks each event they name with a badge ("Not applied: After terminal") and an amber dot. Cleared conditions are
+  skipped, resolved records still count, `INVALID_ESTIMATED_DELIVERY` (event still applied) has its own label, and
+  a failed load keeps the full timeline with a note. Limits: markers appear after the worker has run, and at most
+  100 records per shipment are used (see frontend/README.md).
+- Shipment Refresh: it reloaded the header, timeline and time travel but not the exception lists, so a new anomaly
+  could show without its marker until that list went stale. Refresh now also reloads this shipment's exception
+  lists, and no other shipment's.
+- Tests: 163 (+6). Mutation checks, each failing a test: the old wording, cleared records kept, every anomaly treated
+  as ignored, markers not passed, the error note removed, the old Refresh, a Refresh that reloads every exception
+  list. Browser check (read-only, Acme data): ACME-1007 marks only its scan after delivery, ACME-1001 has no marker,
+  the analytics text sits above the 7 rows, Refresh re-requests the anomaly list, no overflow at 375 px, no console
+  errors. CI on main after the merge (run #28): backend 361 tests, frontend 163 tests, lint, typecheck and build.
 
 ## Next
-- Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
-  per-tenant thresholds, business-day calendar, a non-owner database role for production.
+Recommended order (from the read-only review after PR #8; the README and frontend/README were then updated to
+describe the whole product):
+1. A committed, safe demo-data script (hidden key prompt, localhost only, idempotent), so anyone can reproduce a
+   realistic dashboard.
+2. Deployment packaging: backend container image, a reverse proxy that serves `frontend/dist/` and forwards `/v1`
+   with security headers and a Content Security Policy, a full-stack compose file, a production profile and a
+   non-owner database role.
+3. Operational hardening: idempotency-record expiry, metrics and request IDs, rate limiting at the proxy.
+4. Contract and end-to-end tests: an API contract (OpenAPI or contract tests) to catch drift between the hand-written
+   frontend types and the backend; a small browser smoke test and automated accessibility checks in CI.
+5. Domain features: bulk projection recompute command, per-tenant thresholds, business-day calendar, timeline
+   pagination, server-side key handling (a backend-for-frontend).
 
 ## Decisions
 - Package-by-feature; pure-Java state machine with no Spring dependencies.

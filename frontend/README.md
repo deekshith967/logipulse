@@ -6,23 +6,27 @@ backend and talks to it only through the public `/v1` API.
 > Status: **Phase 2 complete (F1-F10)**. API client and key handling, API configuration page, application shell,
 > the shipments list, shipment details (timeline, time travel), exception management, the overview dashboard,
 > analytics (trends over 7, 30 or 90 days) and API-key management, with accessibility polish, a route error page
-> and a frontend CI job. See `docs/progress.md`.
+> and a frontend CI job. Since then: protected pages show a connection prompt in place instead of redirecting
+> (PR #7), the analytics wording and the shipment Refresh were fixed, and events that were not applied are now
+> marked in the timeline (PR #8). See `docs/progress.md`.
 
 ## Structure
 
 ```
 src/
   api/        client.ts (fetch wrapper), errors.ts (ApiError from problem JSON), types.ts (API types),
-              tenant.ts, shipments.ts, exceptions.ts (endpoints), queryKeys.ts
+              tenant.ts, shipments.ts, exceptions.ts, apiKeys.ts (endpoints), queryKeys.ts
   auth/       keyStore.ts (memory + sessionStorage), ApiKeyProvider.tsx, connection.ts (context + hook),
-              RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
+              RequireApiKey.tsx (pages that need a key: the page, or the connection prompt in its place),
+              ConnectionRequired.tsx (that prompt; its link returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
               charts/ (BarList: one-hue bar list; ColumnChart: Recharts columns with legend, tooltip and table view), ui/ (Button, Card, Alert, Badge, DateTime, Dialog, Drawer,
               JsonView, PageHeader, Pagination, StatTile, States, Tabs)
   features/   analytics/ (AnalyticsPage, analyticsRange: window and buckets, collect: capped newest-first scans,
               metrics: pure calculations, analyticsData: requests), overview/OverviewPage.tsx, shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
-              detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
+              detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel,
+              eventAnomalies: which events were not applied),
               exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
               settings/ (ConnectionPage; apiKeys/: ApiKeysPage, CreateApiKeyDialog, RevokeApiKeyDialog, apiKeyRules),
               NotFoundPage.tsx, RouteErrorPage.tsx (unexpected errors and missing lazily loaded code)
@@ -49,7 +53,7 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/` | redirects to `/overview` | |
 | `/overview` | Overview: headline figures, shipments by state, active exceptions by type, latest exceptions and shipments; refreshes every minute | yes |
 | `/shipments` | Shipments list. Query: `state`, `shipmentRef`, `createdFrom`, `createdTo`, `updatedFrom`, `updatedTo`, `sort`, `page` (1-based), `size` | yes |
-| `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant) | yes |
+| `/shipments/:shipmentRef` | Shipment details. Query: `tab` (`timeline` default, `replay`, `exceptions`), `asOf` (time travel instant). The timeline marks events that were not applied (see below) | yes |
 | `/exceptions` | Exceptions. Query: `status` (`ACTIVE` default, `OPEN`, `ACKNOWLEDGED`, `RESOLVED`, `ALL`), `type`, `shipmentRef`, `page`, `size` | yes |
 | `/exceptions/:exceptionId` | The same list with one record open in a drawer (acknowledge, resolve) | yes |
 | `/analytics` | Analytics. Query: `range` (`7d`, `30d` default, `90d`). Loaded on first visit (the chart library is a separate bundle) | yes |
@@ -67,6 +71,23 @@ parameters, so page URLs are parsed into typed state first: unknown or invalid v
 Refs containing `/` cannot be used in API paths (the server rejects an encoded slash) and the ref `summary` collides
 with `/v1/shipments/summary`. The details page loads such shipments through the exact-ref list filter; their timeline
 and time travel are shown as unavailable for refs with `/` (the backend offers no other route).
+
+## Shipment details: events that were not applied
+
+The timeline lists every stored event of a shipment, including events the state machine did not apply (for
+example a scan after delivery). The timeline API has no per-event flag for this, so the timeline also loads the
+shipment's ANOMALY exception records (`GET /v1/exceptions?status=ALL&type=ANOMALY&shipmentRef=...`, read-only) and
+marks each event they name with a badge, such as "Not applied: After terminal", and an amber timeline dot.
+
+- A record whose condition has cleared (later events changed how the event is classified) is ignored; a resolved
+  record still counts, because resolving it does not change the event.
+- `INVALID_ESTIMATED_DELIVERY` is labelled "Expected delivery not used: invalid value": that event is still applied,
+  only its ETA is not.
+- The records are written by the exception worker, so a marker appears once the worker has evaluated the shipment
+  (usually within seconds of ingestion). The page's **Refresh** reloads them together with the header and timeline.
+- At most 100 anomaly records per shipment are used (the API's page size). The header's ignored-event count is
+  always exact.
+- If the records cannot be loaded, the full timeline still shows, with a short note.
 
 ## Requirements
 
