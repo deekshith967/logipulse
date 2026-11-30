@@ -183,6 +183,31 @@ separately. The Vite dev server forwards `/v1` and `/actuator/health` to `http:/
 reached on the page's own origin (the backend has no CORS support). Details, commands and production serving:
 [frontend/README.md](frontend/README.md).
 
+### Add demo data (optional)
+
+To see the dashboard with realistic data, add a small demo set to an existing tenant on your local backend:
+
+```powershell
+.\scripts\seed-demo-data.ps1 -DryRun   # shows what would be sent; sends nothing, needs no key
+.\scripts\seed-demo-data.ps1
+```
+
+It asks for the tenant's API key (hidden), shows the tenant and what it will add, and sends nothing until you type
+`yes`. It adds 10 shipments (`DEMO-1001` to `DEMO-1010`) with 30 tracking events dated relative to the current hour,
+covering seven of the ten states; within about a minute the exception worker opens 4 exceptions (2 STALLED, 1 LATE,
+1 ANOMALY), and the script verifies all of it with read-only requests.
+
+- It needs a tenant and key that already exist (see above); it never creates tenants.
+- Only `http://localhost`, `127.0.0.1` or `[::1]` backends are accepted (`-BaseUrl`, default port 8080).
+- The key is never printed, saved or logged; only its prefix is shown.
+- Re-running is safe: if the demo shipments already exist, nothing is sent. `-RefPrefix DEMO2-` adds a second,
+  independent set.
+- Tracking events cannot be deleted, so the data stays in that tenant: use a tenant meant for demos.
+- The expected exceptions assume the default thresholds and a running exception worker.
+
+If your execution policy blocks local scripts, run it as
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\seed-demo-data.ps1` (this applies to that run only).
+
 ## Authentication
 
 Send the key on every `/v1/*` request:
