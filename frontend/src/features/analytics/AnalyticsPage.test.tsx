@@ -309,6 +309,14 @@ describe('AnalyticsPage', () => {
     const { queryClient } = renderApp('/analytics?range=7d', { keyStore: connectedKeyStore() });
     await screen.findByRole('heading', { level: 1, name: 'Analytics' }, { timeout: 5000 });
 
+    // 30+ requests are queued: the first burst parks exactly six, and a seventh never starts while they are held.
+    // (Waiting for the full burst before releasing matters: releasing at the first arrival let a slow run peak at
+    // five and fail spuriously.)
+    await waitFor(() => expect(api.parkedCount()).toBe(6));
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0)); // let anything else that could start, start
+    }
+    expect(api.parkedCount()).toBe(6);
     // Release parked requests a batch at a time until the first load is done; never more than six were in flight.
     while (queryClient.isFetching() > 0) {
       await waitFor(() => expect(api.parkedCount()).toBeGreaterThan(0));

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { Activity, AlertTriangle, BarChart3, LayoutDashboard, Package, Settings } from 'lucide-react';
+import { Activity, AlertTriangle, BarChart3, KeyRound, LayoutDashboard, Package, Settings } from 'lucide-react';
 import { Link, NavLink } from 'react-router';
 import { queryKeys } from '../../api/queryKeys.ts';
 import { getTenant } from '../../api/tenant.ts';
@@ -45,7 +45,11 @@ export function NavigationContent() {
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-navy-800 px-3 py-3">
+      <div className="flex flex-col gap-1 border-t border-navy-800 px-3 py-3">
+        <NavLink to="/settings/api-keys" className={navLinkClass}>
+          <KeyRound aria-hidden="true" className="size-4" />
+          API keys
+        </NavLink>
         <NavLink to="/settings/connection" className={navLinkClass}>
           <Settings aria-hidden="true" className="size-4" />
           API configuration

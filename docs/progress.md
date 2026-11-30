@@ -289,6 +289,28 @@
   12 h median time to delivery, 11 exceptions), the 90-day range returned 13 weekly buckets, no request failed, and the
   key never appeared in logs. Browser review at 1440 px and 375 px: no page overflow; on phones the "Longest in
   current state" table drops its date column to fit, and the handling table scrolls inside its card.
+- F9: API-key management (`/settings/api-keys`, sidebar link "API keys"), on the existing `/v1/api-keys`
+  endpoints with no backend change. Lists the tenant's keys (label, prefix, Active/Revoked, created, revoked) with
+  Active, Revoked and All tabs, and marks the key this browser uses ("This browser", matched by prefix). Create: label
+  checked like the backend (1-100 non-blank characters, sent trimmed); the secret is shown once in a dialog (hidden
+  by default, Show, Copy with a clipboard-manager warning) that cannot close until "I have stored this key
+  securely" is ticked; the secret stays in that dialog's state only (mutation `gcTime: 0` plus `reset()`; never in
+  the query cache, a URL, storage or a log); "Use this key in this browser" switches the connection. Revoke:
+  confirmation naming the label and prefix; the last active key cannot be revoked (the backend allows it and the
+  tenant could never get a key again); revoking this browser's own key warns first, then disconnects on purpose
+  with a new reason shown on the connection page. New `Dialog` component (focus moves in, Tab stays inside,
+  Escape, focus returns; can be non-dismissible). Tests: 133 (+18). Mutation checks, each failing a test: the
+  last active key revocable, the secret kept in the mutation cache, the one-time dialog dismissible before
+  confirming, the own key revoked without disconnecting, the label sent untrimmed. End-to-end against the real
+  backend: the single key's Revoke was blocked; a key created in the UI came back with `Cache-Control: no-store`,
+  switching to it worked, revoking the old key made it answer 401 while the new one worked, revoking the
+  browser's own key disconnected with the explanation, and no full key appeared in any log. Browser review found
+  and fixed: a label error shown before typing (it appeared on blur, which development-mode double effects
+  trigger; validation now runs on submit), and a phone layout where the key table overflowed and a visually
+  hidden header widened the page (the prefix now sits under the label on phones; the scroll box is positioned).
+  Also made the F8 concurrency test robust: it released requests at the first arrival, so under full-suite load
+  it sometimes peaked at five and failed (about 1 in 7 runs); it now waits for the full burst of six and checks no
+  seventh starts. Six full runs in a row then passed; it still fails if the limit is raised to seven.
 
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,

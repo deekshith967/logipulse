@@ -81,6 +81,11 @@ function ApiKeyCard() {
             The API rejected the stored key (it may have been revoked). Connect again with a valid key.
           </Alert>
         )}
+        {disconnectReason === 'revoked-own-key' && (
+          <Alert tone="info" title="Disconnected">
+            You revoked the key this browser was using, so it no longer works here. Connect with another active key.
+          </Alert>
+        )}
         {isConnected ? <ConnectedTenant /> : <ConnectForm />}
       </div>
     </Card>
@@ -205,7 +210,7 @@ function ConnectedTenant() {
         </dl>
       )}
       <div>
-        <Button variant="danger" onClick={disconnect}>
+        <Button variant="danger" onClick={() => disconnect()}>
           <Unplug aria-hidden="true" className="size-4" />
           Disconnect
         </Button>

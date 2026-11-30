@@ -5,6 +5,7 @@ import { ExceptionDetailDrawer } from '../features/exceptions/ExceptionDetailDra
 import { ExceptionsPage } from '../features/exceptions/ExceptionsPage.tsx';
 import { NotFoundPage } from '../features/NotFoundPage.tsx';
 import { OverviewPage } from '../features/overview/OverviewPage.tsx';
+import { ApiKeysPage } from '../features/settings/apiKeys/ApiKeysPage.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
 import { ShipmentDetailPage } from '../features/shipments/detail/ShipmentDetailPage.tsx';
 import { ShipmentsPage } from '../features/shipments/ShipmentsPage.tsx';
@@ -31,6 +32,7 @@ export const appRoutes: RouteObject[] = [
             children: [{ path: ':exceptionId', element: <ExceptionDetailDrawer /> }],
           },
           // Loaded on first visit, so the chart library stays out of the main bundle.
+          { path: 'settings/api-keys', element: <ApiKeysPage /> },
           { path: 'analytics', lazy: async () => ({ Component: (await import('../features/analytics/AnalyticsPage.tsx')).AnalyticsPage }) },
         ],
       },
