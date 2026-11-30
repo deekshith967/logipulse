@@ -57,7 +57,10 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/settings/api-keys` | API keys: list, create (shown once), revoke | yes |
 | anything else | Page not found | no |
 
-Without a key, a protected page sends you to API configuration and brings you back after connecting. URLs only
+Without a key, a protected page keeps its address and shows a connection prompt in its place (and sends no API
+request); its "Go to API configuration" link brings you back to the same page and filters after connecting. The
+API-keys page also explains that a tenant's first key comes from the backend's bootstrap command, because managing
+keys through the API needs an active key. URLs only
 ever contain navigation state (filters, refs, ids), never the API key. The API rejects unknown or invalid query
 parameters, so page URLs are parsed into typed state first: unknown or invalid values are dropped, never forwarded.
 

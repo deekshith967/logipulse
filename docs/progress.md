@@ -356,6 +356,26 @@
   test: no tenant lock, no count, counting revoked keys, `FOR UPDATE` instead of `FOR NO KEY UPDATE`, the
   already-revoked check moved after the count.
 
+## Frontend fix: navigation without a connected key
+- Symptom: without a key, every sidebar link (Overview, Shipments, Exceptions, Analytics, API keys) and every direct
+  address seemed to stay on API configuration. Cause: `RequireApiKey` (F1) answered every protected page with
+  `<Navigate to="/settings/connection" replace>`, so the page flashed past with no explanation, and API keys sat under
+  the same guard. Routes and links were correct; the dev server serves the checked-out branch, so the earlier
+  "Page not found" on `/settings/api-keys` came from a branch before F9.
+- Fix (frontend only): the guard now renders a connection prompt in place of the page (`ConnectionRequired`): the
+  address, the active sidebar item, the tab title and a reload all stay on the page, nothing is requested, and
+  "Go to API configuration" returns to the same page and filters after connecting. A key rejected by the API (401)
+  now shows the prompt in place with the existing "rejected" message. Each protected route names its page in a
+  route `handle`. The API-keys prompt also shows the bootstrap command for a tenant's first key (managing keys
+  through the API needs an active key, so the page cannot create the first one). Revoking this browser's own key
+  still goes to API configuration with its explanation, now by an explicit navigation. Authentication is unchanged.
+- Tests: 157 (+19): every sidebar link and every protected address (direct and reloaded) without and with a key, `/`,
+  404, the first-key help, connecting from the prompt, a 401 in place. Mutation checks, each failing tests: the old
+  redirect back, no guard at all (pages then send unhandled API requests), no first-key help, no navigation after
+  revoking the own key. Browser check: without a key against the running dev app (all six links, direct addresses,
+  phone width without page overflow); with a key against a throwaway backend and database (all pages, reloads,
+  filters kept, 404).
+
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,
   per-tenant thresholds, business-day calendar, a non-owner database role for production.

@@ -42,14 +42,16 @@ describe('routing and the key guard', () => {
     await import('../features/analytics/AnalyticsPage.tsx');
   }, 30_000);
 
-  it('sends an unconnected visitor to the API configuration page and back after connecting', async () => {
+  it('shows an unconnected visitor a prompt at the same address, and comes back after connecting', async () => {
     server.use(http.get(apiUrl('/actuator/health'), () => HttpResponse.json({ status: 'UP' })));
     tenantOk();
     const user = userEvent.setup();
     const { router } = renderApp('/shipments?state=IN_TRANSIT');
 
+    expect(heading()).toHaveTextContent('Shipments');
+    expect(router.state.location.pathname).toBe('/shipments');
+    await user.click(screen.getByRole('link', { name: 'Go to API configuration' }));
     expect(heading()).toHaveTextContent('API configuration');
-    expect(router.state.location.pathname).toBe('/settings/connection');
 
     await user.type(screen.getByLabelText('API key'), TEST_API_KEY);
     await user.click(screen.getByRole('button', { name: 'Connect' }));

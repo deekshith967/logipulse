@@ -218,7 +218,10 @@ describe('ApiKeysPage', () => {
     expect(confirm).toHaveTextContent('This browser is using this key');
     await user.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/connection'));
+    // Wait for the connection page to be drawn: for one render the page shows the in-place prompt (with the same
+    // message) before the navigation lands, and an element found there would be gone a moment later.
+    expect(await screen.findByRole('heading', { level: 1, name: 'API configuration' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/settings/connection');
     expect(keyStore.get()).toBeNull();
     expect(api.of('DELETE').map((c) => c.path)).toEqual(['/v1/api-keys/current']);
     expect(await screen.findByText(/You revoked the key this browser was using/)).toBeInTheDocument();
@@ -309,10 +312,15 @@ describe('ApiKeysPage', () => {
     expect(document.querySelectorAll('[inert]')).toHaveLength(0);
   });
 
-  it('is reachable from the sidebar and needs a key', async () => {
-    keysApi([CURRENT, OTHER]);
+  it('is reachable from the sidebar and, without a key, explains how to connect without listing keys', async () => {
+    const api = keysApi([CURRENT, OTHER]);
     const { router } = renderApp('/settings/api-keys'); // not connected
-    expect(router.state.location.pathname).toBe('/settings/connection');
+    expect(router.state.location.pathname).toBe('/settings/api-keys');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('API keys');
+    expect(screen.getByRole('region', { name: 'Connection required' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'No API key yet?' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'API keys' })).not.toBeInTheDocument();
+    expect(api.of('GET')).toHaveLength(0);
     const sidebar = screen.getByRole('complementary', { name: 'Main navigation' });
     expect(within(sidebar).getByRole('link', { name: 'API keys' })).toHaveAttribute('href', '/settings/api-keys');
   });
