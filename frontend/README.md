@@ -3,10 +3,10 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F8**. API client and key handling, API configuration page, application shell, the shipments list,
+> Status: **F9**. API client and key handling, API configuration page, application shell, the shipments list,
 > shipment details (timeline, time travel), exception management (status tabs, filters, detail drawer,
-> acknowledge, resolve), the overview dashboard and **analytics** (trends over 7, 30 or 90 days: shipments created,
-> deliveries with time to delivery and on-time rate, exceptions by type with handling times). See `docs/progress.md`.
+> acknowledge, resolve), the overview dashboard, analytics (trends over 7, 30 or 90 days) and **API-key management**
+> (list, create with a one-time display, rotate, revoke with lockout protection). See `docs/progress.md`.
 
 ## Structure
 
@@ -18,13 +18,14 @@ src/
               RequireApiKey.tsx (pages that need a key; returns to the page after connecting)
   app/        AppProviders.tsx (TanStack Query + API key), queryClient.ts (defaults), routes.tsx (all routes)
   components/ layout/ (AppShell, Navigation), status/ (shipment state, exception type and status badges),
-              charts/ (BarList: one-hue bar list; ColumnChart: Recharts columns with legend, tooltip and table view), ui/ (Button, Card, Alert, Badge, DateTime, Drawer, JsonView,
-              PageHeader, Pagination, StatTile, States, Tabs)
+              charts/ (BarList: one-hue bar list; ColumnChart: Recharts columns with legend, tooltip and table view), ui/ (Button, Card, Alert, Badge, DateTime, Dialog, Drawer,
+              JsonView, PageHeader, Pagination, StatTile, States, Tabs)
   features/   analytics/ (AnalyticsPage, analyticsRange: window and buckets, collect: capped newest-first scans,
               metrics: pure calculations, analyticsData: requests), overview/OverviewPage.tsx, shipments/ (ShipmentsPage, ShipmentFilters, ShipmentTable, shipmentSearch: URL <-> API query;
               detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
               exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
-              settings/ConnectionPage.tsx, NotFoundPage.tsx
+              settings/ (ConnectionPage; apiKeys/: ApiKeysPage, CreateApiKeyDialog, RevokeApiKeyDialog, apiKeyRules),
+              NotFoundPage.tsx
   lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
@@ -53,6 +54,7 @@ TypeScript 7 is not yet supported by typescript-eslint.
 | `/exceptions/:exceptionId` | The same list with one record open in a drawer (acknowledge, resolve) | yes |
 | `/analytics` | Analytics. Query: `range` (`7d`, `30d` default, `90d`). Loaded on first visit (the chart library is a separate bundle) | yes |
 | `/settings/connection` | API configuration | no |
+| `/settings/api-keys` | API keys: list, create (shown once), revoke | yes |
 | anything else | Page not found | no |
 
 Without a key, a protected page sends you to API configuration and brings you back after connecting. URLs only
@@ -108,6 +110,24 @@ bundle and are **public**.
   renders API data (event payloads, exception details) as text only.
 - A LogiPulse key has full access to its tenant. A production deployment should hold keys server-side (a
   backend-for-frontend with session cookies) and set a strict Content Security Policy at the reverse proxy.
+
+## API keys page
+
+`/settings/api-keys` uses the existing `/v1/api-keys` endpoints (list, create, revoke); the backend is unchanged.
+
+- **A new key's secret is shown once,** in the creation dialog: hidden by default, with Show and Copy (copying warns
+  that clipboard managers may keep a copy). The dialog cannot be closed until "I have stored this key securely" is
+  ticked. The secret lives only in that dialog's state: the create request is dropped from TanStack Query's mutation
+  cache at once (`gcTime: 0` plus `reset()`), and it never enters the query cache, a URL, storage or a log. The
+  backend sends it with `Cache-Control: no-store` and keeps only a hash.
+- **"Use this key in this browser"** switches the connection to the new key (the usual rotation step for this
+  browser). The key this browser uses is marked "This browser", found by its non-secret prefix.
+- **The tenant's last active key cannot be revoked here.** The backend would allow it, and nothing could undo it: its
+  bootstrap command creates a new tenant, never a key for an existing one.
+- **Revoking this browser's own key** shows a warning first, then disconnects on purpose with an explanation on the
+  connection page.
+- **Backend limits, stated on the page:** any active key can create and revoke every key of the tenant (no roles or
+  scopes); keys have no expiry or last-used date; revoked keys stay listed.
 
 ## Analytics: how the figures are made
 

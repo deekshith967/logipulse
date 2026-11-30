@@ -41,10 +41,10 @@ export function ApiKeyProvider({ children, keyStore, baseUrl = import.meta.env.V
     setDisconnectReason(null);
   }, [queryClient, store]);
 
-  const disconnect = useCallback(() => {
+  const disconnect = useCallback((reason: DisconnectReason = null) => {
     store.clear();
     queryClient.clear();
-    setDisconnectReason(null);
+    setDisconnectReason(reason);
   }, [queryClient, store]);
 
   const value = useMemo<ApiConnection>(() => ({

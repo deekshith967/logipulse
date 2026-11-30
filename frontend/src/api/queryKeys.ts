@@ -20,6 +20,8 @@ export const queryKeys = {
     list: (query: ExceptionListQuery) => ['exceptions', 'list', query] as const,
     detail: (id: string) => ['exceptions', 'detail', id] as const,
   },
+  /** The tenant's API keys (summaries only: the list never contains a secret). */
+  apiKeys: ['apiKeys'] as const,
   /** Analytics sections, keyed by their window (ISO start and end) so another range or day is another entry. */
   analytics: {
     all: ['analytics'] as const,
