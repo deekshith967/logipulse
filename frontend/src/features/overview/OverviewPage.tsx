@@ -143,7 +143,7 @@ export function OverviewPage() {
         description={oldestData ? <>Last updated <DateTime value={isoTime(oldestData)} />; refreshes every minute.</> : 'Shipment and exception status at a glance.'}
         actions={(
           <Button variant="secondary" onClick={() => void refreshAll()} disabled={manualRefreshing} aria-busy={manualRefreshing}>
-            <RefreshCw aria-hidden="true" className={manualRefreshing ? 'size-4 animate-spin' : 'size-4'} />
+            <RefreshCw aria-hidden="true" className={manualRefreshing ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
             Refresh
           </Button>
         )}

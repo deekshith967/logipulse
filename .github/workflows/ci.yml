@@ -1,8 +1,11 @@
-# Build and test on every push and pull request.
+# Build and test on every push and pull request: the backend and the frontend, as two parallel jobs.
 #
-# The integration tests start their own PostgreSQL 17 container through Testcontainers, using the Docker
-# engine that is preinstalled on GitHub-hosted Ubuntu runners; no database service, .env file or secret is
-# needed. Flyway applies V1-V4 (plus the test-only repeatable migrations) to that container on startup.
+# Backend: the integration tests start their own PostgreSQL 17 container through Testcontainers, using the
+# Docker engine that is preinstalled on GitHub-hosted Ubuntu runners; no database service, .env file or secret
+# is needed. Flyway applies V1-V5 (plus the test-only repeatable migrations) to that container on startup.
+#
+# Frontend: lint, typecheck, tests (against a mock API, no backend) and the production build. No API key,
+# .env file or secret is needed either.
 name: CI
 
 on:
@@ -53,3 +56,38 @@ jobs:
           name: surefire-reports
           path: target/surefire-reports/
           retention-days: 7
+
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version from frontend/.nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (exactly as locked)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build

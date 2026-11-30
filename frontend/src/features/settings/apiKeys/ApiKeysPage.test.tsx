@@ -191,9 +191,17 @@ describe('ApiKeysPage', () => {
     await screen.findByRole('table', { name: 'API keys' });
 
     const revoke = within(rowOf('Operations laptop')).getByRole('button', { name: /Revoke Operations laptop/ });
-    expect(revoke).toBeDisabled();
+    // aria-disabled, not disabled: it stays focusable so its explanation is announced, but does nothing.
+    expect(revoke).toHaveAttribute('aria-disabled', 'true');
+    expect(revoke).not.toBeDisabled();
     expect(revoke).toHaveAccessibleDescription(/only active key\. Revoking it would lock this tenant out permanently/);
     await user.click(revoke);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    revoke.focus();
+    expect(revoke).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.keyboard(' ');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.of('DELETE')).toHaveLength(0);
   });
@@ -216,6 +224,29 @@ describe('ApiKeysPage', () => {
     expect(await screen.findByText(/You revoked the key this browser was using/)).toBeInTheDocument();
   });
 
+  it('re-checks a fresh list before revoking, so a stale page cannot revoke the last active key', async () => {
+    const api = keysApi([CURRENT, OTHER]);
+    const user = userEvent.setup();
+    const keyStore = connectedKeyStore();
+    renderApp('/settings/api-keys', { keyStore });
+    await screen.findByRole('table', { name: 'API keys' });
+
+    // Another client revokes the other key; this page still shows two active keys.
+    const other = api.keys.find((k) => k.id === 'other')!;
+    other.active = false;
+    other.revokedAt = '2026-11-29T12:00:00Z';
+    await user.click(within(rowOf('Operations laptop')).getByRole('button', { name: /Revoke Operations laptop/ }));
+    const confirm = screen.getByRole('dialog', { name: 'Revoke API key?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Revoke key' }));
+
+    expect(await within(confirm).findByText(/It is now the only active key \(the list was out of date and has been refreshed\)/)).toBeInTheDocument();
+    expect(api.of('DELETE')).toHaveLength(0); // nothing was sent
+    expect(within(confirm).getByRole('button', { name: 'Revoke key' })).toBeDisabled();
+    expect(keyStore.get()).toBe(TEST_API_KEY); // still connected
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(within(rowOf('Operations laptop')).getByRole('button', { name: /Revoke Operations laptop/ })).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('explains a key that no longer exists and refreshes the list', async () => {
     const api = keysApi([CURRENT, OTHER]);
     api.state.failDelete = true;
@@ -226,7 +257,7 @@ describe('ApiKeysPage', () => {
     await user.click(within(rowOf('Warehouse scanner')).getByRole('button', { name: /Revoke Warehouse scanner/ }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke key' }));
     expect(await within(screen.getByRole('dialog')).findByText('This key no longer exists. The list has been refreshed.')).toBeInTheDocument();
-    await waitFor(() => expect(api.of('GET')).toHaveLength(2));
+    await waitFor(() => expect(api.of('GET')).toHaveLength(3)); // page load, the fresh check before DELETE, the refresh
   });
 
   it('shows a list that fails to load with a retry', async () => {
@@ -256,6 +287,26 @@ describe('ApiKeysPage', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
+  });
+
+  it('makes the rest of the app inert while a dialog is open, and restores it', async () => {
+    keysApi([CURRENT, OTHER]);
+    const user = userEvent.setup();
+    const { container } = renderApp('/settings/api-keys', { keyStore: connectedKeyStore() });
+    await screen.findByRole('table', { name: 'API keys' });
+    expect(container).not.toHaveAttribute('inert');
+
+    await user.click(screen.getByRole('button', { name: 'Create key' }));
+    const dialog = screen.getByRole('dialog', { name: 'Create API key' });
+    expect(container).toHaveAttribute('inert'); // the app behind the dialog
+    expect(container).not.toContainElement(dialog); // the dialog is outside it, at the end of <body>
+    expect(dialog.closest('[inert]')).toBeNull();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(container).not.toHaveAttribute('inert');
+    expect(screen.getByRole('button', { name: 'Create key' })).toHaveFocus();
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
   });
 
   it('is reachable from the sidebar and needs a key', async () => {

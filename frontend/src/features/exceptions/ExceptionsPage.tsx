@@ -68,7 +68,7 @@ export function ExceptionsPage() {
         description="Review, acknowledge and resolve stalled, late and anomalous shipments. Records are never resolved automatically."
         actions={(
           <Button variant="secondary" onClick={() => void exceptions.refetch()} disabled={exceptions.isFetching}>
-            <RefreshCw aria-hidden="true" className={exceptions.isFetching ? 'size-4 animate-spin' : 'size-4'} />
+            <RefreshCw aria-hidden="true" className={exceptions.isFetching ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
             Refresh
           </Button>
         )}
@@ -84,7 +84,7 @@ export function ExceptionsPage() {
               {exceptions.isError && !data && <ErrorState error={exceptions.error} onRetry={() => void exceptions.refetch()} />}
 
               {data && data.content.length > 0 && (
-                <div aria-busy={exceptions.isPlaceholderData || undefined} className={exceptions.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
+                <div aria-busy={exceptions.isPlaceholderData || undefined} className={exceptions.isPlaceholderData ? 'opacity-60 motion-safe:transition-opacity' : undefined}>
                   <ExceptionTable records={data.content} listSearch={listSearch} />
                 </div>
               )}

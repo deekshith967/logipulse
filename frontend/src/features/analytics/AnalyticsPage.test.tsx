@@ -190,6 +190,8 @@ describe('AnalyticsPage', () => {
 
     // Deliveries: time to delivery and ETA figures.
     const deliveries = card('Deliveries');
+    // What the time-to-delivery figure is, and is not (pinned: it was the one review note without a test).
+    expect(deliveries).toHaveTextContent("From the shipment's earliest tracking event of any type (label created, ETA update, scan) to the delivery event. This is not pickup-to-delivery: the API does not expose a pickup time.");
     const expectedStats: [string, string][] = [['With an ETA', '2'], ['On time', '1 (50%)'], ['Late', '1 (50%)'], ['Median lateness', '2 h'], ['Without an ETA', '1'], ['Median', '24 h']];
     for (const [term, value] of expectedStats) {
       expect(within(deliveries).getByText(term, { selector: 'dt' }).nextElementSibling).toHaveTextContent(value);

@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 interface DialogProps {
   title: ReactNode;
@@ -16,21 +17,31 @@ interface DialogProps {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * A centred modal dialog (role="dialog", aria-modal). Focus moves into it when it opens, Tab stays inside it, and focus
- * returns to where it was when it closes. Escape, the backdrop or the close button close it while it is dismissible.
+ * A centred modal dialog (role="dialog", aria-modal), rendered in its own element at the end of <body>. While it is
+ * open every other child of <body> (the app) is made `inert`, so neither the keyboard nor assistive technology can
+ * reach the page behind it. Focus moves into it when it opens, Tab stays inside it, and focus returns to where it was
+ * when it closes (after the page is no longer inert). Escape, the backdrop or the close button close it while it is
+ * dismissible.
  */
 export function Dialog({ title, description, onClose, dismissible = true, children, footer }: DialogProps) {
   const titleId = useId();
   const descriptionId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const [host] = useState(() => document.createElement('div'));
   // Read the latest values inside the long-lived key handler without re-running the focus effect.
   const latest = useRef({ onClose, dismissible });
   useEffect(() => {
     latest.current = { onClose, dismissible };
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    document.body.appendChild(host);
+    // The attribute (not the property) so it also works where `inert` is not implemented as a property.
+    const madeInert = [...document.body.children].filter((el) => el !== host && !el.hasAttribute('inert'));
+    for (const el of madeInert) {
+      el.setAttribute('inert', '');
+    }
     const first = panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel.current)?.focus();
     function onKeyDown(event: KeyboardEvent) {
@@ -59,13 +70,17 @@ export function Dialog({ title, description, onClose, dismissible = true, childr
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      for (const el of madeInert) {
+        el.removeAttribute('inert');
+      }
+      host.remove();
       if (previouslyFocused?.isConnected) {
         previouslyFocused.focus();
       }
     };
-  }, []);
+  }, [host]);
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center">
       <div aria-hidden="true" className="absolute inset-0 bg-slate-900/40" onClick={() => dismissible && onClose()} />
       <div
@@ -96,6 +111,7 @@ export function Dialog({ title, description, onClose, dismissible = true, childr
         <div className="overflow-y-auto px-5 py-4">{children}</div>
         {footer && <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    host,
   );
 }

@@ -319,6 +319,9 @@ describe('OverviewPage', () => {
     await waitFor(() => expect(api.calls).toHaveLength(16));
     expect(refresh).toBeDisabled();
     expect(refresh).toHaveAttribute('aria-busy', 'true');
+    // The spinner only animates when the system allows motion; aria-busy and the disabled button still show the state.
+    expect(refresh.querySelector('svg')).toHaveClass('motion-safe:animate-spin');
+    expect(refresh.querySelector('svg')).not.toHaveClass('animate-spin');
     await user.click(refresh); // disabled: no second round
     expect(api.calls).toHaveLength(16);
 
@@ -359,7 +362,7 @@ describe('OverviewPage', () => {
       const refresh = screen.getByRole('button', { name: 'Refresh' });
       expect(refresh).toBeEnabled();
       expect(refresh).toHaveAttribute('aria-busy', 'false');
-      expect(refresh.querySelector('.animate-spin')).toBeNull();
+      expect(refresh.querySelector('[class*="animate-spin"]')).toBeNull();
       api.release('summary');
     } finally {
       vi.useRealTimers();

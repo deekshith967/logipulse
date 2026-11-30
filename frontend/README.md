@@ -3,10 +3,10 @@
 React + TypeScript dashboard for the LogiPulse REST API. It lives in this repository next to the Spring Boot
 backend and talks to it only through the public `/v1` API.
 
-> Status: **F9**. API client and key handling, API configuration page, application shell, the shipments list,
-> shipment details (timeline, time travel), exception management (status tabs, filters, detail drawer,
-> acknowledge, resolve), the overview dashboard, analytics (trends over 7, 30 or 90 days) and **API-key management**
-> (list, create with a one-time display, rotate, revoke with lockout protection). See `docs/progress.md`.
+> Status: **Phase 2 complete (F1-F10)**. API client and key handling, API configuration page, application shell,
+> the shipments list, shipment details (timeline, time travel), exception management, the overview dashboard,
+> analytics (trends over 7, 30 or 90 days) and API-key management, with accessibility polish, a route error page
+> and a frontend CI job. See `docs/progress.md`.
 
 ## Structure
 
@@ -25,8 +25,8 @@ src/
               detail/: ShipmentDetailPage, TimelinePanel, TimeTravelPanel, ShipmentExceptionsPanel),
               exceptions/ (ExceptionsPage, ExceptionTable, ExceptionDetailDrawer, exceptionSearch, describeException),
               settings/ (ConnectionPage; apiKeys/: ApiKeysPage, CreateApiKeyDialog, RevokeApiKeyDialog, apiKeyRules),
-              NotFoundPage.tsx
-  lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts
+              NotFoundPage.tsx, RouteErrorPage.tsx (unexpected errors and missing lazily loaded code)
+  lib/        format.ts (dates), constants.ts (labels and colours), useDocumentTitle.ts, chunkLoadError.ts
   test/       setup.ts, server.ts (MSW mock API), utils.tsx
 ```
 
@@ -86,6 +86,30 @@ npm run build       # type-check + production build into dist/
 npm run preview     # serve dist/ on http://localhost:4173 with the same proxy
 ```
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs two jobs in parallel on every push and pull request:
+
+- **Backend:** Maven `verify` on Java 17, with PostgreSQL 17 started by Testcontainers.
+- **Frontend:** Node from `frontend/.nvmrc` (cached npm), then `npm ci`, `npm run lint`, `npm run typecheck`,
+  `npm test` and `npm run build`. The tests use the mock API, so the job needs no backend, API key, `.env` file or
+  secret. The lockfile records the Linux builds of every native package (Rolldown, LightningCSS, Tailwind), so
+  `npm ci` works on the Ubuntu runner even though the lockfile was written on Windows.
+
+## Accessibility
+
+- A "Skip to content" link, landmarks, one `h1` per page and a page title per route.
+- Dialogs: focus moves in, Tab stays inside, Escape closes (unless the dialog is waiting for a confirmation), focus
+  returns to the opener, and the rest of the app is `inert` while a dialog is open.
+- A control that is blocked for a reason (the last active key's Revoke) stays focusable with `aria-disabled` and
+  announces why.
+- Animations (spinners, loading skeletons, colour transitions) run only when the system allows motion
+  (`motion-safe:`); busy states are also shown by `aria-busy` and disabled buttons.
+- Charts have a table view and a legend with totals; chart colours are validated for colour-vision deficiencies and
+  have at least 3:1 contrast on white and on the hover band.
+- An unexpected error shows a plain page with "Reload" instead of a developer screen; a page whose code is missing
+  after a deploy says that a newer version is available.
+
 ## Connecting to the backend
 
 The backend has **no CORS support**, and its API-key filter also rejects CORS preflight requests, so the browser
@@ -123,7 +147,10 @@ bundle and are **public**.
 - **"Use this key in this browser"** switches the connection to the new key (the usual rotation step for this
   browser). The key this browser uses is marked "This browser", found by its non-secret prefix.
 - **The tenant's last active key cannot be revoked here.** The backend would allow it, and nothing could undo it: its
-  bootstrap command creates a new tenant, never a key for an existing one.
+  bootstrap command creates a new tenant, never a key for an existing one. On confirming a revoke, the page fetches
+  the key list again and re-checks this rule (and whether the key is this browser's) before sending anything, so a
+  list that went stale cannot lead to a lockout. The protection is still frontend-only: a direct API call can revoke
+  the last key.
 - **Revoking this browser's own key** shows a warning first, then disconnects on purpose with an explanation on the
   connection page.
 - **Backend limits, stated on the page:** any active key can create and revoke every key of the tenant (no roles or

@@ -4,6 +4,7 @@ import { AppShell } from '../components/layout/AppShell.tsx';
 import { ExceptionDetailDrawer } from '../features/exceptions/ExceptionDetailDrawer.tsx';
 import { ExceptionsPage } from '../features/exceptions/ExceptionsPage.tsx';
 import { NotFoundPage } from '../features/NotFoundPage.tsx';
+import { RouteErrorPage } from '../features/RouteErrorPage.tsx';
 import { OverviewPage } from '../features/overview/OverviewPage.tsx';
 import { ApiKeysPage } from '../features/settings/apiKeys/ApiKeysPage.tsx';
 import { ConnectionPage } from '../features/settings/ConnectionPage.tsx';
@@ -17,6 +18,8 @@ import { ShipmentsPage } from '../features/shipments/ShipmentsPage.tsx';
 export const appRoutes: RouteObject[] = [
   {
     element: <AppShell />,
+    // Any error while rendering or loading a page (including a lazily loaded page whose code is gone after a deploy).
+    errorElement: <RouteErrorPage />,
     children: [
       { index: true, element: <Navigate to="/overview" replace /> },
       { path: 'settings/connection', element: <ConnectionPage /> },
