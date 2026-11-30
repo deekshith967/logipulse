@@ -98,7 +98,8 @@ export function ColumnChart({ label, valueLabel, categories, series, values, hei
               <CartesianGrid vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: '#cbd5e1' }} tick={{ fontSize: 12, fill: '#64748b' }} minTickGap={12} />
               <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#64748b' }} width={36} />
-              <Tooltip cursor={{ fill: '#f1f5f9' }} content={(props) => <ChartTooltip {...props} series={series} valueLabel={valueLabel} />} isAnimationActive={false} />
+              {/* Hover band: slate-50 keeps every series at 3:1 or more while hovered (Late is 3.06:1 on it). */}
+              <Tooltip cursor={{ fill: '#f8fafc' }} content={(props) => <ChartTooltip {...props} series={series} valueLabel={valueLabel} />} isAnimationActive={false} />
               {series.map((one, s) => (
                 <Bar
                   key={one.key}

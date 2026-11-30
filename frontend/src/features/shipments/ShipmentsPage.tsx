@@ -55,7 +55,7 @@ export function ShipmentsPage() {
         description="Filter, sort and page through this tenant's shipments."
         actions={(
           <Button variant="secondary" onClick={() => void shipments.refetch()} disabled={shipments.isFetching}>
-            <RefreshCw aria-hidden="true" className={shipments.isFetching ? 'size-4 animate-spin' : 'size-4'} />
+            <RefreshCw aria-hidden="true" className={shipments.isFetching ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
             Refresh
           </Button>
         )}
@@ -72,7 +72,7 @@ export function ShipmentsPage() {
           {shipments.isError && !data && <ErrorState error={shipments.error} onRetry={() => void shipments.refetch()} />}
 
           {data && data.content.length > 0 && (
-            <div aria-busy={shipments.isPlaceholderData || undefined} className={shipments.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
+            <div aria-busy={shipments.isPlaceholderData || undefined} className={shipments.isPlaceholderData ? 'opacity-60 motion-safe:transition-opacity' : undefined}>
               <ShipmentTable
                 shipments={data.content}
                 sortField={search.sortField}

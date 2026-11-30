@@ -50,7 +50,7 @@ export function StatTile({ label, value, unavailable = false, stale = false, det
     'block rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-sm sm:px-5',
     attention && 'border-t-4 border-t-red-500',
     extraClass,
-    to && 'transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
+    to && 'motion-safe:transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
   );
   return to ? <Link to={to} className={className}>{body}</Link> : <div className={className}>{body}</div>;
 }

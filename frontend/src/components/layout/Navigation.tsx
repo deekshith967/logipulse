@@ -15,7 +15,7 @@ const MAIN_NAVIGATION = [
 
 function navLinkClass({ isActive }: { isActive: boolean }) {
   return clsx(
-    'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
+    'flex items-center gap-3 rounded-md px-3 py-2 text-sm motion-safe:transition-colors',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400',
     isActive ? 'bg-navy-800 font-medium text-white shadow-[inset_3px_0_0_var(--color-blue-500)]' : 'text-navy-300 hover:bg-navy-800/60 hover:text-white',
   );

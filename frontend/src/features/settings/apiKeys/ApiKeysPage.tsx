@@ -46,7 +46,7 @@ export function ApiKeysPage() {
         actions={(
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => void keys.refetch()} disabled={keys.isFetching}>
-              <RefreshCw aria-hidden="true" className={keys.isFetching ? 'size-4 animate-spin' : 'size-4'} />
+              <RefreshCw aria-hidden="true" className={keys.isFetching ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
               Refresh
             </Button>
             <Button onClick={() => { setNotice(null); setCreating(true); }}>
@@ -173,9 +173,11 @@ function KeyTable({ keys, allKeys, current, onRevoke }: {
                     {key.active && (
                       <Button
                         variant="danger"
-                        className="px-2.5 py-1 text-xs"
-                        onClick={() => onRevoke(key)}
-                        disabled={block === 'last-active'}
+                        // Blocked keys stay focusable (aria-disabled, not disabled) so keyboard and screen-reader users
+                        // reach the explanation; activating one does nothing.
+                        className="px-2.5 py-1 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                        onClick={() => block !== 'last-active' && onRevoke(key)}
+                        aria-disabled={block === 'last-active' ? true : undefined}
                         aria-describedby={block === 'last-active' ? explanationId : undefined}
                         aria-label={`Revoke ${key.label} (${key.keyPrefix})`}
                       >

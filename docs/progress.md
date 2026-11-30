@@ -311,6 +311,31 @@
   Also made the F8 concurrency test robust: it released requests at the first arrival, so under full-suite load
   it sometimes peaked at five and failed (about 1 in 7 runs); it now waits for the full burst of six and checks no
   seventh starts. Six full runs in a row then passed; it still fails if the limit is raised to seven.
+- F10: polish, accessibility and the frontend CI job. CI: a second job in `.github/workflows/ci.yml`, in parallel
+  with the backend job ("Frontend (lint, typecheck, test, build)": `actions/setup-node@v7` with the Node version
+  from `frontend/.nvmrc` and the npm cache, then `npm ci`, lint, typecheck, tests, build; same triggers, read-only
+  permissions); the workflow comment now says Flyway applies V1-V5. A dry run of those steps in a `node:22` Linux
+  container (Node 22.23.5) passed, including `npm ci` from the lockfile written on Windows. F9 review follow-ups:
+  revoking now fetches the key list again and re-checks the last-key and own-key rules before sending, so a stale
+  page cannot revoke the last active key (verified end to end: with the other key revoked behind the page's back,
+  the revoke was refused and no DELETE was sent); dialogs render at the end of <body> and make the app `inert`
+  while open; the blocked Revoke button is `aria-disabled` and focusable, so its explanation is announced. Polish:
+  every animation and transition is `motion-safe:`; a route error page replaces React Router's developer screen
+  and explains a lazily loaded page whose code is gone after a deploy (verified on a production build with the
+  Analytics chunk deleted); the chart hover band is lighter so every series keeps 3:1 contrast while hovered; the
+  time-to-delivery note is pinned by a test. Tests: 138 (+5). Mutation checks, each failing a test: no fresh
+  re-check before revoking, the page not made inert, the blocked button still opening the dialog (this first
+  passed: the test's Enter closed the dialog again, so the test now checks after each action), spinners animating
+  regardless of reduced motion, chunk errors not recognised.
+
+## Phase 2 summary
+- The dashboard (F1-F10) covers every read and action of the public API: connection and key handling, overview,
+  shipments with details, timeline and time travel, exception management, analytics and API-key management.
+- Same origin only (the backend has no CORS); the API key travels only in the X-API-Key header and lives in memory
+  and this tab's session storage.
+- CI checks the backend and the frontend on every push and pull request.
+- Open follow-ups: enforce the last-active-key rule in the backend (a small backend change), and optionally
+  server-side key handling (a backend-for-frontend) for production.
 
 ## Next
 - Awaiting review. Candidates: bulk projection recompute command, idempotency-record expiry,

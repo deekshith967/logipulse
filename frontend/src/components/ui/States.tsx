@@ -6,7 +6,7 @@ import { Button } from './Button.tsx';
 
 /** A grey placeholder block shown while data loads. */
 export function Skeleton({ className }: { className?: string }) {
-  return <div aria-hidden="true" className={clsx('animate-pulse rounded bg-slate-200', className)} />;
+  return <div aria-hidden="true" className={clsx('motion-safe:animate-pulse rounded bg-slate-200', className)} />;
 }
 
 /** Placeholder lines with an accessible "Loading" announcement. */
