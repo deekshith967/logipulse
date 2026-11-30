@@ -1,6 +1,7 @@
 # LogiPulse
 
-Multi-tenant shipment visibility and exception management backend: Java 17, Spring Boot 4, PostgreSQL 17.
+Multi-tenant shipment visibility and exception management: a backend (Java 17, Spring Boot 4, PostgreSQL 17) and a
+web dashboard (React, TypeScript) in [`frontend/`](frontend/README.md).
 
 ## The problem
 
@@ -35,13 +36,21 @@ LogiPulse treats the event log as the source of truth:
 - **Exception management**: STALLED, LATE and ANOMALY detection by a concurrent-safe worker
   (`FOR UPDATE SKIP LOCKED`), one record per episode, explicit acknowledge / resolve lifecycle, never
   auto-resolved.
-- **Quality**: 347 tests against a real PostgreSQL 17 (Testcontainers), including seeded property-based
-  tests, concurrency tests and mutation checks; GitHub Actions CI.
+- **Web dashboard** ([`frontend/`](frontend/README.md)): overview, shipment list and details (timeline, events
+  that were not applied, time travel), exception handling (acknowledge, resolve), analytics and API-key
+  management, over the same public `/v1` API. The API key is entered at runtime and kept only in that browser
+  tab.
+- **Quality**: backend integration tests against a real PostgreSQL 17 (Testcontainers), including seeded
+  property-based tests, concurrency tests and mutation checks; frontend tests (Vitest, Testing Library) against
+  a mock API; both run in GitHub Actions CI on every push and pull request. Current counts are recorded in
+  [docs/progress.md](docs/progress.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
+    Dashboard["Dashboard (browser)<br/>React, X-API-Key"] --> Proxy["Same-origin proxy<br/>Vite dev server or reverse proxy"]
+    Proxy --> Filter
     Client["API client<br/>X-API-Key"] --> Filter["ApiKeyAuthenticationFilter<br/>/v1/* → TenantContext"]
     Filter --> Ingest["EventController<br/>POST /v1/events"]
     Filter --> Reads["Shipment / Timeline / Replay<br/>controllers"]
@@ -54,7 +63,7 @@ flowchart LR
     Worker["ExceptionWorker<br/>@Scheduled, SKIP LOCKED"] --> Rules["ExceptionRules<br/>(pure Java)"]
     Rules --> SM
 
-    subgraph PG["PostgreSQL 17 (Flyway V1–V4)"]
+    subgraph PG["PostgreSQL 17 (Flyway V1–V5)"]
         T[(tenants, api_keys)]
         E[(events<br/>append-only)]
         S[(shipments<br/>derived projection)]
@@ -84,14 +93,20 @@ flowchart LR
   `FOR UPDATE SKIP LOCKED`, share-locks the shipment (`FOR SHARE SKIP LOCKED`), evaluates the pure rules and
   opens records with `ON CONFLICT DO NOTHING`. It never waits on rows held by others, so it cannot deadlock
   with ingestion or the API; any number of instances can run.
+- **Dashboard**: a separate single-page app in [`frontend/`](frontend/README.md) that uses only the public
+  `/v1` API. The backend has no CORS support, so the browser reaches the API on the page's own origin: through
+  the Vite proxy in development, or a reverse proxy in production.
 
 Full specification: [docs/design.md](docs/design.md). Decisions and history: [docs/progress.md](docs/progress.md).
 
 ## Technology stack
 
-Java 17 · Spring Boot 4.0.10 (Spring MVC, JDBC/JPA) · Hibernate 7.2 · Jackson 3 · PostgreSQL 17 ·
+**Backend:** Java 17 · Spring Boot 4.0.10 (Spring MVC, JDBC/JPA) · Hibernate 7.2 · Jackson 3 · PostgreSQL 17 ·
 Flyway 11 · Testcontainers 2 · JUnit 6 / AssertJ · Maven (wrapper) · Docker Compose (local database) ·
 GitHub Actions. No Spring Security, message broker or cache.
+
+**Dashboard:** React 19 · TypeScript 6 · Vite 8 · Tailwind CSS 4 · React Router 7 · TanStack Query 5 ·
+Recharts 3 · Vitest 5 + Testing Library + MSW · ESLint 10 (exact versions in `frontend/package.json`).
 
 ## Getting started
 
@@ -100,6 +115,7 @@ GitHub Actions. No Spring Security, message broker or cache.
 - JDK 17
 - Docker (Docker Desktop on Windows/macOS): needed for the local database and for the tests
 - No Maven installation needed: use the wrapper (`./mvnw`, or `.\mvnw.cmd` on Windows)
+- For the dashboard only: Node.js 22 (>= 22.13, see `frontend/.nvmrc`) and npm 10
 
 ### Environment configuration
 
@@ -147,7 +163,25 @@ Health check: `GET http://localhost:8080/actuator/health` (no API key needed).
 ```
 
 The one-shot `bootstrap` profile creates the tenant and key in one transaction, prints the key **once** to
-standard output (never to the log), and exits. Store it: only its SHA-256 hash is kept.
+standard output (never to the log), and exits. Store it: only its SHA-256 hash is kept. Run it once per tenant:
+every run creates a new tenant (tenant names are not unique). Further keys are created through the API or the
+dashboard.
+
+### Run the dashboard
+
+With the backend running on port 8080, in a second terminal:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173/settings/connection`, paste the API key and select **Connect**. The key is checked
+against the API, then kept only in that browser tab (memory and session storage); every other tab connects
+separately. The Vite dev server forwards `/v1` and `/actuator/health` to `http://localhost:8080`, so the API is
+reached on the page's own origin (the backend has no CORS support). Details, commands and production serving:
+[frontend/README.md](frontend/README.md).
 
 ## Authentication
 
@@ -326,6 +360,8 @@ UPDATE exception_checks SET due_at = now(), attempts = 0, generation = generatio
 
 ## Running the tests
 
+### Backend
+
 ```powershell
 .\mvnw.cmd test
 ```
@@ -334,9 +370,27 @@ Docker must be running: the integration tests start a throwaway PostgreSQL 17 co
 and apply all Flyway migrations to it. They do not touch the Docker Compose database and need no `.env`.
 The scheduler is disabled in tests; time is controlled with a mutable test clock.
 
-Focused runs: `.\mvnw.cmd test "-Dtest=ShipmentStateMachinePropertyTest"`. CI
-([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs `./mvnw -B -ntp verify` on every push and pull
-request on Ubuntu with Java 17.
+Focused runs: `.\mvnw.cmd test "-Dtest=ShipmentStateMachinePropertyTest"`.
+
+### Dashboard
+
+```powershell
+cd frontend
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+The tests run in jsdom against a mock API (MSW), so they need no backend, API key or `.env`. A request without
+a mock handler fails the test.
+
+### Continuous integration
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs two jobs in parallel on every push and pull request,
+on Ubuntu: the backend (`./mvnw -B -ntp verify` with Java 17) and the dashboard (`npm ci`, lint, typecheck,
+tests and build with the Node version from `frontend/.nvmrc`). Neither job needs a secret.
 
 ## Limitations and trade-offs
 
@@ -356,6 +410,13 @@ request on Ubuntu with Java 17.
 - **API**: no admin API for tenants (use the bootstrap profile); no
   rate limiting; refs containing `/` are only reachable via `?shipmentRef=`, and a shipment literally named
   `summary` has no detail route (use the list filter).
+- **Dashboard**: the API key is held in the browser (memory and that tab's session storage), where any script
+  running on the page could read it; a production deployment should keep keys on the server (a
+  backend-for-frontend) and set a strict Content Security Policy. There is no production serving setup in this
+  repository yet: `frontend/dist/` must be served by a reverse proxy that also forwards `/v1` and
+  `/actuator/health`. Events that were not applied are marked from the shipment's ANOMALY exception records, so
+  a marker appears only after the exception worker has evaluated the shipment (usually within seconds), and at
+  most 100 such records per shipment are used.
 - **Deliberately out of scope**: Spring Security, message brokers, caches and cloud services.
 
 ## License
