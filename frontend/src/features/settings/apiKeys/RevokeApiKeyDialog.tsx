@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
 import { listApiKeys, revokeApiKey } from '../../../api/apiKeys.ts';
 import { ApiError, describeError } from '../../../api/errors.ts';
 import { queryKeys } from '../../../api/queryKeys.ts';
@@ -43,6 +44,7 @@ const REFUSED_MESSAGES: Record<RevokeRefusedError['reason'], string> = {
 export function RevokeApiKeyDialog({ apiKey, keys, isCurrent, onClose, onRevoked }: RevokeApiKeyDialogProps) {
   const { client, disconnect, keyPrefix } = useApiConnection();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const block = revokeBlock(keys, apiKey);
   const revoke = useMutation({
     mutationFn: async () => {
@@ -62,6 +64,8 @@ export function RevokeApiKeyDialog({ apiKey, keys, isCurrent, onClose, onRevoked
     onSuccess: ({ ownKey }) => {
       if (ownKey) {
         disconnect('revoked-own-key');
+        // On purpose: the connection page explains what happened and is where the next key is entered.
+        void navigate('/settings/connection', { replace: true });
         return;
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys });
