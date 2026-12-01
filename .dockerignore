@@ -1,0 +1,7 @@
+# Build context of the backend image (Dockerfile at the repository root): an allow-list of exactly what the Maven
+# build needs. Everything else stays out, in particular .env files, target/, frontend/, .git and tests.
+*
+!pom.xml
+!mvnw
+!.mvn/
+!src/main/

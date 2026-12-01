@@ -1,0 +1,75 @@
+# LogiPulse web server (Caddy 2): serves the dashboard and forwards the API to the backend on the SAME origin. The
+# backend has no CORS support, so the browser must never call it on another origin.
+#
+# Environment variables:
+#   SITE_ADDRESS      ":80" (default) serves plain HTTP; a domain name (logipulse.example.com) makes Caddy obtain and
+#                     renew a TLS certificate automatically (the domain must point here, ports 80 and 443 open).
+#   BACKEND_UPSTREAM  where the backend listens (default backend:8080, the Compose service).
+
+{
+	# No admin API: the configuration is fixed in the image.
+	admin off
+	# No access log is configured on purpose. Caddy access logs include request headers, which would record the
+	# X-API-Key. If you enable one, always drop that header, for example:
+	#   log { format filter { request>headers>X-Api-Key delete } }
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# The backend rejects request bodies over 1 MiB as well; this stops larger ones at the edge.
+	request_body {
+		max_size 1MiB
+	}
+
+	@https protocol https
+	@http protocol http
+
+	# Security headers on every response (pages, assets and API).
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		-Server
+	}
+	# Content Security Policy: everything from this origin only, nothing inline, no plugins, no framing. The app loads
+	# no third-party code, fonts or images and calls only its own /v1 API.
+	header @http Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+	header @https Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests"
+	header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# The API, with the X-API-Key header passed through unchanged.
+	handle /v1/* {
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8080}
+	}
+
+	# Exactly the health endpoint (no API key, no details); every other actuator path stays private.
+	handle /actuator/health {
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8080}
+	}
+	handle /actuator {
+		respond 404
+	}
+	handle /actuator/* {
+		respond 404
+	}
+
+	# Built assets have content hashes in their names, so they can be cached for a year.
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Everything else is the single-page app: existing files, otherwise index.html (client-side routes such as
+	# /shipments/SHP-1). index.html is always revalidated, so a new deployment is picked up on the next load.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

@@ -102,8 +102,9 @@ Full specification: [docs/design.md](docs/design.md). Decisions and history: [do
 ## Technology stack
 
 **Backend:** Java 17 · Spring Boot 4.0.10 (Spring MVC, JDBC/JPA) · Hibernate 7.2 · Jackson 3 · PostgreSQL 17 ·
-Flyway 11 · Testcontainers 2 · JUnit 6 / AssertJ · Maven (wrapper) · Docker Compose (local database) ·
-GitHub Actions. No Spring Security, message broker or cache.
+Flyway 11 · Testcontainers 2 · JUnit 6 / AssertJ · Maven (wrapper) · Docker Compose (local database and the
+full stack) · Caddy 2 (web server in the deployment stack) · GitHub Actions. No Spring Security, message broker
+or cache.
 
 **Dashboard:** React 19 · TypeScript 6 · Vite 8 · Tailwind CSS 4 · React Router 7 · TanStack Query 5 ·
 Recharts 3 · Vitest 5 + Testing Library + MSW · ESLint 10 (exact versions in `frontend/package.json`).
@@ -207,6 +208,21 @@ covering seven of the ten states; within about a minute the exception worker ope
 
 If your execution policy blocks local scripts, run it as
 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\seed-demo-data.ps1` (this applies to that run only).
+
+## Deployment
+
+`deploy/compose.yaml` runs the whole product in Docker: PostgreSQL, the backend and a Caddy web server that serves
+the dashboard and forwards the API on the same origin, with security headers and a strict Content Security Policy.
+Only the web server is published (`http://localhost:8088` by default), and the backend connects as a restricted
+database role (no DELETE, TRUNCATE or DDL); migrations run as a separate owner role.
+
+```powershell
+Copy-Item deploy/.env.example deploy/.env   # then set the passwords in deploy/.env
+docker compose -f deploy/compose.yaml up -d --build --wait
+docker compose -f deploy/compose.yaml run --rm backend --spring.profiles.active=bootstrap --tenant-name=Acme --key-label=initial
+```
+
+Settings, HTTPS, database roles, upgrades, backups and known limits: [docs/deployment.md](docs/deployment.md).
 
 ## Authentication
 
@@ -427,7 +443,7 @@ tests and build with the Node version from `frontend/.nvmrc`). Neither job needs
 - **Projection rebuild**: changing the transition table, ranks or rules requires recomputing projections; a
   bulk recompute command does not exist yet (the reconciliation sweep re-evaluates exceptions).
 - **Data retention**: idempotency records never expire; the event table blocks UPDATE/DELETE but not
-  TRUNCATE (run the application as a non-owner database role in production).
+  TRUNCATE by its owner (the deployment stack runs the application as a non-owner role without TRUNCATE).
 - **Scale**: re-derivation reads a shipment's full event set on every ingestion that adds events, which suits
   tens to hundreds of events per shipment; the timeline is not paginated. Listings use OFFSET paging with
   an index for the default orders (V5); each list request also counts the matching rows, which grows with
@@ -437,11 +453,10 @@ tests and build with the Node version from `frontend/.nvmrc`). Neither job needs
   `summary` has no detail route (use the list filter).
 - **Dashboard**: the API key is held in the browser (memory and that tab's session storage), where any script
   running on the page could read it; a production deployment should keep keys on the server (a
-  backend-for-frontend) and set a strict Content Security Policy. There is no production serving setup in this
-  repository yet: `frontend/dist/` must be served by a reverse proxy that also forwards `/v1` and
-  `/actuator/health`. Events that were not applied are marked from the shipment's ANOMALY exception records, so
-  a marker appears only after the exception worker has evaluated the shipment (usually within seconds), and at
-  most 100 such records per shipment are used.
+  backend-for-frontend). The deployment stack ([docs/deployment.md](docs/deployment.md)) sets a strict Content
+  Security Policy, which blocks inline and third-party scripts. Events that were not applied are marked from the
+  shipment's ANOMALY exception records, so a marker appears only after the exception worker has evaluated the
+  shipment (usually within seconds), and at most 100 such records per shipment are used.
 - **Deliberately out of scope**: Spring Security, message brokers, caches and cloud services.
 
 ## License
