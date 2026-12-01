@@ -1,4 +1,5 @@
-# Build and test on every push and pull request: the backend and the frontend, as two parallel jobs.
+# Build and test on every push and pull request: the backend, the frontend and the deployment images, as three
+# parallel jobs.
 #
 # Backend: the integration tests start their own PostgreSQL 17 container through Testcontainers, using the
 # Docker engine that is preinstalled on GitHub-hosted Ubuntu runners; no database service, .env file or secret
@@ -6,6 +7,9 @@
 #
 # Frontend: lint, typecheck, tests (against a mock API, no backend) and the production build. No API key,
 # .env file or secret is needed either.
+#
+# Deployment images: builds both images, starts deploy/compose.yaml with throwaway passwords and runs
+# deploy/ci/smoke-test.sh against it (web server, API, and the restricted logipulse_app database role).
 name: CI
 
 on:
@@ -91,3 +95,42 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  images:
+    name: Deployment images (build and smoke test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Create throwaway settings
+        # Random passwords for this run only (the runner is discarded afterwards); never printed.
+        run: |
+          umask 077
+          cp deploy/.env.example deploy/.env
+          for name in POSTGRES_SUPERUSER_PASSWORD LOGIPULSE_OWNER_PASSWORD LOGIPULSE_APP_PASSWORD; do
+            sed -i "s|^$name=.*|$name=$(openssl rand -hex 24)|" deploy/.env
+          done
+
+      - name: Validate the Compose file
+        run: docker compose -f deploy/compose.yaml config --quiet
+
+      - name: Build the images and start the stack
+        run: docker compose -f deploy/compose.yaml up -d --build --wait --wait-timeout 300
+
+      - name: Smoke test
+        run: bash deploy/ci/smoke-test.sh
+
+      - name: Show container logs
+        # The backend never logs API keys and the web server keeps no access log.
+        if: failure()
+        run: |
+          docker compose -f deploy/compose.yaml ps -a
+          docker compose -f deploy/compose.yaml logs --no-color --tail=300
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f deploy/compose.yaml down -v

@@ -34,6 +34,12 @@ server uses port 8088 by default, so it does not clash with the development back
 No JDK, Node.js or Maven is needed on the host: both images build from source inside Docker. Tests are not run
 during the image build (the integration tests need Docker themselves); CI runs them on every push.
 
+CI also builds both images on every push and pull request, starts this stack with throwaway passwords and runs
+[`deploy/ci/smoke-test.sh`](../deploy/ci/smoke-test.sh): the web server's routing and headers, the API through it,
+and the backend's writes under `logipulse_app`, plus that role's exact privileges. A backend change that needs a
+privilege the role lacks fails there instead of in a deployment. The script creates a tenant with test data, so
+run it only against a throwaway stack.
+
 ## Quick start (this machine)
 
 Run these from the repository root.

@@ -452,11 +452,17 @@
   create/revoke, last-key 409); the demo script passed through both proxies. Not tested: HTTPS with a real domain,
   several backend replicas.
 - Documented in `docs/deployment.md`.
+- CI (deployment images): a third job builds both images, starts the stack with throwaway passwords and runs
+  `deploy/ci/smoke-test.sh` (19 checks: web server routing and CSP, 401/200, bootstrap, event ingestion, key
+  create/revoke and last-key 409, refused DELETE/TRUNCATE/DDL/events UPDATE and the exact per-table privileges of
+  `logipulse_app`, no permission errors in the backend log). Uses only `actions/checkout` and the runner's Docker;
+  no secrets, no image push, no build cache (about 4-5 minutes). Verified locally on a throwaway stack, including
+  that it fails when the app role gets an extra privilege or the web server is down.
 
 ## Next
 Recommended order (from the read-only review after PR #8; the README and frontend/README were then updated to
 describe the whole product, and the demo-data script and the deployment packaging followed):
-1. Done: deployment packaging (see above). Optional: a CI job that builds both images.
+1. Done: deployment packaging, with a CI job that builds and smoke-tests the images (see above).
 2. Operational hardening: idempotency-record expiry, metrics and request IDs, rate limiting at the proxy.
 3. Contract and end-to-end tests: an API contract (OpenAPI or contract tests) to catch drift between the hand-written
    frontend types and the backend; a small browser smoke test and automated accessibility checks in CI.

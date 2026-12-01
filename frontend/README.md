@@ -112,13 +112,15 @@ npm run preview     # serve dist/ on http://localhost:4173 with the same proxy
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs two jobs in parallel on every push and pull request:
+`.github/workflows/ci.yml` runs three jobs in parallel on every push and pull request:
 
 - **Backend:** Maven `verify` on Java 17, with PostgreSQL 17 started by Testcontainers.
 - **Frontend:** Node from `frontend/.nvmrc` (cached npm), then `npm ci`, `npm run lint`, `npm run typecheck`,
   `npm test` and `npm run build`. The tests use the mock API, so the job needs no backend, API key, `.env` file or
   secret. The lockfile records the Linux builds of every native package (Rolldown, LightningCSS, Tailwind), so
   `npm ci` works on the Ubuntu runner even though the lockfile was written on Windows.
+- **Deployment images:** builds both images (including this app's web image), starts the full stack and runs
+  `deploy/ci/smoke-test.sh`; see [docs/deployment.md](../docs/deployment.md).
 
 ## Accessibility
 
