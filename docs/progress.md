@@ -456,8 +456,9 @@
   `deploy/ci/smoke-test.sh` (19 checks: web server routing and CSP, 401/200, bootstrap, event ingestion, key
   create/revoke and last-key 409, refused DELETE/TRUNCATE/DDL/events UPDATE and the exact per-table privileges of
   `logipulse_app`, no permission errors in the backend log). Uses only `actions/checkout` and the runner's Docker;
-  no secrets, no image push, no build cache (about 4-5 minutes). Verified locally on a throwaway stack, including
-  that it fails when the app role gets an extra privilege or the web server is down.
+  no secrets, no image push, no build cache (still about 1 minute on GitHub's runners). Verified locally on a
+  throwaway stack, including that it fails when the app role gets an extra privilege or the web server is down; the
+  first GitHub runs passed all 19 checks.
 
 ## Next
 Recommended order (from the read-only review after PR #8; the README and frontend/README were then updated to
