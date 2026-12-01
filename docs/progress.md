@@ -427,12 +427,36 @@
   (PowerShell 7 was not installed). A bug found by these tests was fixed first: `-ConfirmTenantName` was ignored
   inside the script's main function.
 
+## Deployment packaging
+- Backend image (`Dockerfile`): multi-stage Maven build (BuildKit cache for `~/.m2`, tests skipped: CI runs them),
+  Spring Boot layered extraction, Temurin 17 JRE pinned by digest, uid 10001, JVM in UTC (the jar does not set it;
+  only the Maven plugins did), health check on `/actuator/health`. The build context is an allow-list.
+- Web image (`deploy/web.Dockerfile`): the dashboard built with Node 22, served by Caddy 2 (pinned by digest, uid
+  10002) with `deploy/Caddyfile`: same origin for `/v1` and exactly `/actuator/health` (other actuator paths 404),
+  SPA fallback, year-long caching for hashed assets, a strict CSP with nothing inline (the built bundle needs
+  none), the usual security headers, HSTS and `upgrade-insecure-requests` only over HTTPS, 1 MiB body limit, no
+  access log (it would record X-API-Key), no admin API, no source maps.
+- Full stack (`deploy/compose.yaml`, project `logipulse-stack`, separate from the dev database): only the web server
+  is published, on 127.0.0.1:8088 by default. Backend and web: read-only root file system, all capabilities
+  dropped (web keeps NET_BIND_SERVICE, which Caddy's binary needs to start), no-new-privileges, capped logs.
+- Database roles: `logipulse_owner` (owns the schema, runs Flyway via `SPRING_FLYWAY_USER`) and `logipulse_app`
+  (SELECT/INSERT/UPDATE; no UPDATE on events, no access to the Flyway history), created by
+  `deploy/postgres/init/10-roles.sh`; the grants are applied by a mounted Flyway `afterMigrate` callback after every
+  migration, so no migration or application code changed. SCRAM passwords for every TCP connection (the image
+  trusts loopback by default), CONNECT revoked on `postgres` and `template1`. Production settings are environment
+  variables only (no new properties file).
+- Tested on throwaway containers only (never the development database): backend image 12 runtime checks; web
+  image 33 proxy checks plus a browser walk-through of every page with no CSP violation; stack 33 checks (roles,
+  per-table privileges, denied DELETE/TRUNCATE/DDL/temp tables, password rejection, non-root, read-only file
+  systems, bootstrap with `compose run`) and 9 write-path checks as the app role (worker, acknowledge, resolve, key
+  create/revoke, last-key 409); the demo script passed through both proxies. Not tested: HTTPS with a real domain,
+  several backend replicas.
+- Documented in `docs/deployment.md`.
+
 ## Next
 Recommended order (from the read-only review after PR #8; the README and frontend/README were then updated to
-describe the whole product, and the demo-data script followed):
-1. Deployment packaging: backend container image, a reverse proxy that serves `frontend/dist/` and forwards `/v1`
-   with security headers and a Content Security Policy, a full-stack compose file, a production profile and a
-   non-owner database role.
+describe the whole product, and the demo-data script and the deployment packaging followed):
+1. Done: deployment packaging (see above). Optional: a CI job that builds both images.
 2. Operational hardening: idempotency-record expiry, metrics and request IDs, rate limiting at the proxy.
 3. Contract and end-to-end tests: an API contract (OpenAPI or contract tests) to catch drift between the hand-written
    frontend types and the backend; a small browser smoke test and automated accessibility checks in CI.

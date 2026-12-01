@@ -144,7 +144,8 @@ must reach the API on the **same origin** as the page:
 - **Production:** serve `dist/` from a reverse proxy (for example nginx or Caddy) that also forwards `/v1` and
   `/actuator/health` to Spring Boot on the same origin. Page URLs such as `/shipments/SHP-1` are client-side routes,
   so every other path must fall back to `index.html` (`vite preview` already does this). Serving the dashboard from
-  a different domain would require a backend CORS change.
+  a different domain would require a backend CORS change. The repository's deployment stack does all of this with
+  Caddy: see [`deploy/Caddyfile`](../deploy/Caddyfile) and [docs/deployment.md](../docs/deployment.md).
 
 Configuration lives in `.env.example` (copy to `.env.local` to override). These values are compiled into the
 bundle and are **public**.
@@ -157,7 +158,8 @@ bundle and are **public**.
   Browser storage is readable by any script that runs on the page, so the app loads no third-party scripts and
   renders API data (event payloads, exception details) as text only.
 - A LogiPulse key has full access to its tenant. A production deployment should hold keys server-side (a
-  backend-for-frontend with session cookies) and set a strict Content Security Policy at the reverse proxy.
+  backend-for-frontend with session cookies) and set a strict Content Security Policy at the reverse proxy (the
+  deployment stack's `deploy/Caddyfile` does: same-origin scripts, styles and connections only, nothing inline).
 
 ## API keys page
 

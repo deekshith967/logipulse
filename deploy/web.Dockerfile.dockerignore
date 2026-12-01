@@ -1,0 +1,16 @@
+# Build context of deploy/web.Dockerfile (the repository root): an allow-list of exactly what the dashboard build and
+# the Caddy configuration need. Everything else stays out: .env files, node_modules, dist, the backend, .git, tests.
+*
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/.npmrc
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig.json
+!frontend/tsconfig.app.json
+!frontend/tsconfig.node.json
+!frontend/src/
+frontend/src/**/*.test.ts
+frontend/src/**/*.test.tsx
+frontend/src/test/
+!deploy/Caddyfile
