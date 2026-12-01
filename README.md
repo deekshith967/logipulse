@@ -429,9 +429,11 @@ a mock handler fails the test.
 
 ### Continuous integration
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs two jobs in parallel on every push and pull request,
-on Ubuntu: the backend (`./mvnw -B -ntp verify` with Java 17) and the dashboard (`npm ci`, lint, typecheck,
-tests and build with the Node version from `frontend/.nvmrc`). Neither job needs a secret.
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs three jobs in parallel on every push and pull request,
+on Ubuntu: the backend (`./mvnw -B -ntp verify` with Java 17), the dashboard (`npm ci`, lint, typecheck,
+tests and build with the Node version from `frontend/.nvmrc`) and the deployment images (both images built,
+`deploy/compose.yaml` started with throwaway passwords, then `deploy/ci/smoke-test.sh`, which also checks that
+the backend works under the restricted database role). No job needs a secret.
 
 ## Limitations and trade-offs
 
