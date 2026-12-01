@@ -198,7 +198,9 @@ it). Do not add an access log that records the `X-API-Key` header.
 | Health check | `/actuator/health` | (none) | `pg_isready` |
 | Published port | none | `127.0.0.1:8088` | none |
 
-The JVM runs in UTC and sizes its heap from the container's memory limit (`-XX:MaxRAMPercentage=75`). On stop, the
+The JVM runs in UTC and may use up to 75% of the container's memory for its heap (`-XX:MaxRAMPercentage=75`).
+`compose.yaml` sets no memory limit, so that is 75% of the Docker host's (or Docker Desktop VM's) memory; the backend
+uses about 500 MB at rest. To cap it, add `mem_limit` (for example `mem_limit: 1g`) to the backend service. On stop, the
 backend finishes in-flight requests and lets the exception worker complete its current evaluation; Compose waits up
 to 45 seconds. Container logs are capped at 5 files of 10 MB per service.
 
